@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.mayankmandrai.zevon.core.GeminiAgentClient
 import com.mayankmandrai.zevon.core.PhoneTools
 import com.mayankmandrai.zevon.core.ZevonPrefs
 import com.mayankmandrai.zevon.databinding.ActivitySettingsBinding
@@ -37,6 +38,11 @@ class SettingsActivity : AppCompatActivity() {
         binding.etSyncPin.setText(prefs.syncPin)
         binding.etGeminiKey.setText(prefs.geminiApiKey)
         binding.etGeminiModel.setText(prefs.geminiModel)
+        binding.tvActiveModel.text = if (prefs.cachedWorkingModel.isNotBlank()) {
+            "Active Model: ${prefs.cachedWorkingModel} (${prefs.cachedApiVersion})"
+        } else {
+            "Active Model: auto-detect"
+        }
         binding.swTts.isChecked = prefs.ttsEnabled
         binding.swFloatingOrb.isChecked = prefs.floatingOrbEnabled
 
@@ -49,6 +55,21 @@ class SettingsActivity : AppCompatActivity() {
                 startService(Intent(this, FloatingOverlayService::class.java))
             } else {
                 stopService(Intent(this, FloatingOverlayService::class.java))
+            }
+        }
+
+        binding.btnTestGemini.setOnClickListener {
+            savePrefs()
+            prefs.cachedWorkingModel = ""
+            binding.tvActiveModel.text = "Testing & auto-detecting best live model..."
+            lifecycleScope.launch {
+                val res = GeminiAgentClient(prefs).testConnection()
+                binding.tvActiveModel.text = if (res.ok) {
+                    "✓ Working: ${res.modelUsed} (${prefs.cachedApiVersion})"
+                } else {
+                    "✕ Failed: ${res.reply.take(70)}"
+                }
+                Toast.makeText(this@SettingsActivity, res.reply, Toast.LENGTH_LONG).show()
             }
         }
 
@@ -87,7 +108,8 @@ class SettingsActivity : AppCompatActivity() {
         prefs.peerIp = binding.etPeerIp.text?.toString().orEmpty()
         prefs.syncPin = binding.etSyncPin.text?.toString().orEmpty().ifBlank { "2026" }
         prefs.geminiApiKey = binding.etGeminiKey.text?.toString().orEmpty()
-        prefs.geminiModel = binding.etGeminiModel.text?.toString().orEmpty().ifBlank { "gemini-2.5-flash" }
+        val m = binding.etGeminiModel.text?.toString().orEmpty().trim()
+        prefs.geminiModel = if (m.isBlank() || m == "gemini-2.5-flash") "auto" else m
         prefs.ttsEnabled = binding.swTts.isChecked
         prefs.floatingOrbEnabled = binding.swFloatingOrb.isChecked
     }

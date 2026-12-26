@@ -34,8 +34,19 @@ class ZevonPrefs(context: Context) {
         set(value) = prefs.edit().putString("gemini_api_key", value.trim()).apply()
 
     var geminiModel: String
-        get() = prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
-        set(value) = prefs.edit().putString("gemini_model", value.trim().ifEmpty { "gemini-2.5-flash" }).apply()
+        get() {
+            val saved = prefs.getString("gemini_model", "auto")?.trim().orEmpty()
+            return if (saved.isEmpty() || saved == "gemini-2.5-flash" || saved == "gemini-1.5-flash") "auto" else saved
+        }
+        set(value) = prefs.edit().putString("gemini_model", value.trim().ifEmpty { "auto" }).apply()
+
+    var cachedWorkingModel: String
+        get() = prefs.getString("gemini_working_model", "") ?: ""
+        set(value) = prefs.edit().putString("gemini_working_model", value.trim()).apply()
+
+    var cachedApiVersion: String
+        get() = prefs.getString("gemini_api_version", "v1beta") ?: "v1beta"
+        set(value) = prefs.edit().putString("gemini_api_version", value.trim().ifEmpty { "v1beta" }).apply()
 
     var ttsEnabled: Boolean
         get() = prefs.getBoolean("tts_enabled", true)

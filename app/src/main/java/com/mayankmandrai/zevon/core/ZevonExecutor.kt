@@ -161,22 +161,59 @@ class ZevonExecutor(private val context: Context) {
                     "google_search" -> tools.googleSearch(decision.target)
                     "youtube_search" -> tools.youtubeSearch(decision.target)
                     "call" -> tools.placeCall(decision.target, false)
+                    "dial" -> tools.placeCall(decision.target, true)
                     "whatsapp_send" -> {
                         val r = tools.openWhatsAppChat(decision.target, decision.text)
                         if (r.ok) acc?.scheduleWhatsAppSendAfterOpen(decision.text)
                     }
+                    "whatsapp_call" -> {
+                        val r = tools.openWhatsAppChat(decision.target)
+                        if (r.ok) acc?.scheduleCallButtonAfterOpen(video = false)
+                    }
+                    "whatsapp_video_call" -> {
+                        val r = tools.openWhatsAppChat(decision.target)
+                        if (r.ok) acc?.scheduleCallButtonAfterOpen(video = true)
+                    }
+                    "whatsapp_delete" -> acc?.triggerDeleteOrUnsendMenu(forEveryone = true)
+                    "ig_dm" -> {
+                        val r = tools.openApp("Instagram")
+                        if (r.ok) acc?.scheduleOpenInstagramDmAndRun(decision.target, decision.text, isCall = false, video = false)
+                    }
+                    "ig_call" -> {
+                        val r = tools.openApp("Instagram")
+                        if (r.ok) acc?.scheduleOpenInstagramDmAndRun(decision.target, null, isCall = true, video = decision.target.contains("video", true))
+                    }
+                    "ig_unsend" -> acc?.triggerDeleteOrUnsendMenu(forEveryone = true)
+                    "alarm" -> if (decision.hour in 0..23) tools.setAlarm(decision.hour, decision.minute, decision.text.ifBlank { "ZEVON Alarm" })
+                    "timer" -> if (decision.seconds > 0) tools.setTimer(decision.seconds, decision.text.ifBlank { "ZEVON Timer" })
                     "tap_text" -> acc?.tapByLabel(decision.target)
+                    "tap_alias" -> acc?.tapByAlias(decision.target.ifBlank { "like" })
                     "type_send" -> acc?.typeText(decision.text, true)
                     "scroll" -> acc?.scroll(decision.target.ifBlank { "down" })
+                    "global" -> acc?.performGlobalCommand(decision.target.ifBlank { "home" })
                     "torch_on" -> tools.setTorch(true)
                     "torch_off" -> tools.setTorch(false)
-                    "battery" -> { /* reply below */ }
+                    "volume" -> tools.adjustVolume(decision.target.ifBlank { "up" }, decision.seconds.takeIf { it in 1..100 })
+                    "wake" -> tools.wakeScreen()
                     "lock_screen" -> acc?.performGlobalCommand("lock_screen")
+                    "reply_notif" -> ZevonNotificationListener.replyLatest(decision.text)
+                    "battery" -> {
+                        val (pct, chg) = tools.getBatteryInfo()
+                        return ActionResult(true, "${decision.reply} (${prefs.deviceName}: $pct%${if (chg) ", charging" else ""})")
+                    }
+                    "time" -> return ActionResult(true, "${decision.reply} ${tools.getTimeAndDateString()}")
+                    "read_notifs" -> {
+                        val items = ZevonNotificationListener.getRecent(4)
+                        val info = if (items.isEmpty()) "Koi naya notification nahi hai."
+                        else items.joinToString(" | ") { "${it.appName} (${it.title}): ${it.text}" }
+                        return ActionResult(true, "${decision.reply} $info")
+                    }
                     "peer_ring" -> if (!fromPeer) peer.ringPeer()
-                    "peer_status" -> if (!fromPeer) peer.getPeerStatus()
-                    "peer_cmd" -> if (!fromPeer) peer.sendCommand(decision.text)
+                    "peer_status" -> if (!fromPeer) return peer.getPeerStatus()
+                    "peer_clipboard" -> if (!fromPeer) return peer.sendClipboard(decision.text.ifBlank { tools.getClipboardText() })
+                    "peer_cmd" -> if (!fromPeer) return peer.sendCommand(decision.text)
                 }
-                ActionResult(true, decision.reply)
+                ActionResult(decision.ok, decision.reply)
             }
         }
     }

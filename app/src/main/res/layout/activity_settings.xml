@@ -162,9 +162,25 @@
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:layout_marginTop="6dp"
-                android:hint="Model (default: gemini-2.5-flash)"
+                android:hint="Model (default: auto — best live model)"
                 android:textColor="@color/text_primary"
                 android:textColorHint="@color/text_muted" />
+
+            <TextView
+                android:id="@+id/tvActiveModel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Active Model: auto-detect"
+                android:textColor="@color/emerald_ok"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnTestGemini"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Test Gemini AI (Auto-Fix 404)" />
 
             <Switch
                 android:id="@+id/swTts"
