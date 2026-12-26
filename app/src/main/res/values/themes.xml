@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme.Zevon" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/cyan_primary</item>
+        <item name="colorOnPrimary">#04131C</item>
+        <item name="colorSecondary">@color/violet_accent</item>
+        <item name="android:windowBackground">@color/bg_void</item>
+        <item name="android:statusBarColor">@color/bg_void</item>
+        <item name="android:navigationBarColor">@color/bg_void</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="colorSurface">@color/bg_surface</item>
+        <item name="colorSurfaceVariant">@color/bg_card</item>
+    </style>
+</resources>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">ZEVON</string>
+    <string name="app_tagline">Dual-Phone AI Orchestrator</string>
+    <string name="owner_credit">Owner &amp; Creator: Mayank Mandrai</string>
+    <string name="accessibility_service_label">ZEVON UI Control</string>
+    <string name="accessibility_service_description">ZEVON (by Mayank Mandrai) ko aapke voice commands par apps navigate karne, Reels/Shorts scroll karne, aur WhatsApp/Instagram/YouTube buttons tap karne ke liye Accessibility permission chahiye. Banking &amp; UPI apps security ke liye automatically blocked hain.</string>
+    <string name="notification_listener_label">ZEVON Notification Reader</string>
+    <string name="notif_channel_sync">ZEVON Core &amp; Dual-Phone Sync</string>
+    <string name="notif_channel_alerts">ZEVON Alerts &amp; Find Phone</string>
+</resources>
