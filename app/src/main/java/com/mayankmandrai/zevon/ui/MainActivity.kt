@@ -208,8 +208,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateStatusStrip() {
         binding.tvDeviceBadge.text = prefs.deviceName
-        val accOn = ZevonAccessibilityService.isEnabled()
-        val notifOn = ZevonNotificationListener.isEnabled()
+        val accOn = ZevonAccessibilityService.isEnabled(this)
+        val notifOn = ZevonNotificationListener.isEnabled(this)
         binding.tvAccStatus.text = if (accOn) "● UI: ON" else "○ UI: OFF"
         binding.tvAccStatus.setTextColor(Color.parseColor(if (accOn) "#10B981" else "#F59E0B"))
 

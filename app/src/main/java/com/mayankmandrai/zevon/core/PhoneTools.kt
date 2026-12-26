@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.SearchManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -21,45 +22,114 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class PhoneTools(private val context: Context) {
 
+    private val prefs = ZevonPrefs(context)
     private var ringPlayer: MediaPlayer? = null
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
 
     private val appAliases = mapOf(
         "whatsapp" to "com.whatsapp",
+        "wa" to "com.whatsapp",
         "whatsapp business" to "com.whatsapp.w4b",
         "instagram" to "com.instagram.android",
         "insta" to "com.instagram.android",
         "youtube" to "com.google.android.youtube",
         "yt" to "com.google.android.youtube",
         "telegram" to "org.telegram.messenger",
+        "tg" to "org.telegram.messenger",
         "chrome" to "com.android.chrome",
         "browser" to "com.android.chrome",
         "spotify" to "com.spotify.music",
+        "music" to "com.spotify.music",
         "maps" to "com.google.android.apps.maps",
         "google maps" to "com.google.android.apps.maps",
         "settings" to "com.android.settings",
+        "setting" to "com.android.settings",
         "google" to "com.google.android.googlequicksearchbox",
         "play store" to "com.android.vending",
         "gmail" to "com.google.android.gm"
     )
 
+    companion object {
+        private val HONORIFICS = setOf(
+            "bhaiya", "bhai", "bhayia", "bhaia", "bhau", "dada", "da",
+            "didi", "di", "behen", "sister", "sis", "bro", "brother",
+            "ji", "jee", "sir", "mam", "maam", "madam",
+            "chacha", "chachi", "mama", "mami", "bua", "fufa", "tau", "tai",
+            "uncle", "aunty", "aunt", "dost", "friend", "yaar", "yar",
+            "babu", "beta", "number", "phone", "contact", "ka", "ki", "ke", "ko", "mera", "meri", "mere"
+        )
+
+        fun normalizeName(raw: String): String {
+            val tokens = raw.lowercase(Locale.ROOT)
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+            val stripped = tokens.filterNot { it in HONORIFICS }
+            return (if (stripped.isNotEmpty()) stripped else tokens).joinToString(" ").trim()
+        }
+    }
+
+    /**
+     * Checks:
+     * 1. Raw phone digits
+     * 2. User's Custom Saved Contacts / Nickname Aliases (ZEVON Settings)
+     * 3. Android Phone Contacts with smart honorific stripping ("rahul bhaiya" -> "Rahul") + fuzzy token match
+     */
     fun lookupPhoneNumber(nameOrNumber: String): Pair<String, String>? {
-        val cleaned = nameOrNumber.trim()
-        if (cleaned.isEmpty()) return null
-        val digitsOnly = cleaned.replace(Regex("[\\s\\-()]"), "")
+        val raw = nameOrNumber.trim()
+        if (raw.isEmpty()) return null
+        val digitsOnly = raw.replace(Regex("[\\s\\-()]"), "")
         if (digitsOnly.matches(Regex("^\\+?\\d{6,15}$"))) {
             return digitsOnly to digitsOnly
         }
+
+        val qLower = raw.lowercase(Locale.ROOT)
+        val qNorm = normalizeName(raw)
+        val qTokens = qNorm.split(" ").filter { it.isNotBlank() }
+
+        // 1. Check Custom Saved Contacts & Aliases FIRST (highest priority!)
+        val saved = prefs.getSavedContacts()
+        for (c in saved) {
+            val nameLower = c.name.lowercase(Locale.ROOT)
+            val aliasList = c.aliases.split(",").map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+            val allTerms = listOf(nameLower) + aliasList
+            if (allTerms.any { it == qLower || normalizeName(it) == qNorm && qNorm.isNotEmpty() }) {
+                return c.name to c.phone.replace(Regex("[^+\\d]"), "")
+            }
+        }
+        for (c in saved) {
+            val nameNorm = normalizeName(c.name)
+            val aliasNorms = c.aliases.split(",").map { normalizeName(it) }.filter { it.isNotEmpty() }
+            val allNorms = listOf(nameNorm) + aliasNorms
+            if (qNorm.isNotEmpty() && allNorms.any { it.contains(qNorm) || qNorm.contains(it) }) {
+                return c.name to c.phone.replace(Regex("[^+\\d]"), "")
+            }
+        }
+
+        // 2. Check Android Phone Contacts with smart honorific stripping + scoring
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return null
         }
@@ -69,8 +139,8 @@ class PhoneTools(private val context: Context) {
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
+        var bestScore = 0
         var bestMatch: Pair<String, String>? = null
-        val q = cleaned.lowercase(Locale.ROOT)
         try {
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
@@ -78,10 +148,25 @@ class PhoneTools(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(nameIdx) ?: continue
                     val number = cursor.getString(numIdx) ?: continue
+                    val cleanNum = number.replace(Regex("[^+\\d]"), "")
                     val nLower = name.lowercase(Locale.ROOT)
-                    if (nLower == q) return name to number.replace(Regex("[^+\\d]"), "")
-                    if (bestMatch == null && nLower.contains(q)) {
-                        bestMatch = name to number.replace(Regex("[^+\\d]"), "")
+                    val nNorm = normalizeName(name)
+                    val nTokens = nNorm.split(" ").filter { it.isNotBlank() }
+
+                    val score = when {
+                        nLower == qLower -> 100
+                        qNorm.isNotEmpty() && nNorm == qNorm -> 95
+                        nLower.contains(qLower) -> 85
+                        qNorm.isNotEmpty() && nNorm.startsWith(qNorm) -> 80
+                        qNorm.isNotEmpty() && nNorm.contains(qNorm) -> 75
+                        qNorm.isNotEmpty() && qNorm.contains(nNorm) && nNorm.length >= 3 -> 70
+                        qTokens.isNotEmpty() && qTokens.any { qt -> qt.length >= 3 && nTokens.any { it.startsWith(qt) || qt.startsWith(it) } } -> 60
+                        else -> 0
+                    }
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestMatch = name to cleanNum
+                        if (score == 100) break
                     }
                 }
             }
@@ -98,9 +183,9 @@ class PhoneTools(private val context: Context) {
 
         if (number.isNullOrBlank()) {
             return if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-                ActionResult(false, "Contacts permission allow karo taaki main '$target' ka number dhoond saku.")
+                ActionResult(false, "Contacts permission allow karo ya Settings → Saved Contacts me '$target' add karo.")
             } else {
-                ActionResult(false, "'$target' contact nahi mila.")
+                ActionResult(false, "'$target' contact nahi mila. Settings → Saved Contacts me add kar do!")
             }
         }
 
@@ -117,52 +202,71 @@ class PhoneTools(private val context: Context) {
         }
     }
 
-    fun openWhatsAppChat(target: String, prefillText: String = ""): ActionResult {
+    /**
+     * Uses direct whatsapp://send URI (much faster & bypasses browser resolver on Realme UI 6.0!).
+     * ReturnsPair(ActionResult, resolvedNameOrNull)
+     */
+    fun openWhatsAppChat(target: String, prefillText: String = ""): Pair<ActionResult, Boolean> {
         val resolved = lookupPhoneNumber(target)
         if (resolved != null) {
             var num = resolved.second.replace(Regex("[^\\d]"), "")
-            if (num.length == 10) num = "91$num" // Default India country code
+            if (num.length == 10) num = "91$num"
             val encoded = URLEncoder.encode(prefillText, "UTF-8")
-            val url = if (prefillText.isNotEmpty()) {
-                "https://api.whatsapp.com/send?phone=$num&text=$encoded"
+            val deepUri = if (prefillText.isNotEmpty()) {
+                "whatsapp://send?phone=$num&text=$encoded"
             } else {
-                "https://api.whatsapp.com/send?phone=$num"
+                "whatsapp://send?phone=$num"
             }
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                setPackage("com.whatsapp")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val directPkg = when {
+                isPackageInstalled("com.whatsapp") -> "com.whatsapp"
+                isPackageInstalled("com.whatsapp.w4b") -> "com.whatsapp.w4b"
+                else -> null
+            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepUri)).apply {
+                if (directPkg != null) setPackage(directPkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             return try {
                 context.startActivity(intent)
-                ActionResult(true, "WhatsApp pe ${resolved.first} ki chat khol di.")
+                ActionResult(true, "WhatsApp pe ${resolved.first} ki chat khol raha hoon.") to true
             } catch (_: Exception) {
-                // Fallback without package pin (WhatsApp Business or browser)
+                val web = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://api.whatsapp.com/send?phone=$num" + if (prefillText.isNotEmpty()) "&text=$encoded" else "")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    ActionResult(true, "WhatsApp pe ${resolved.first} ki chat khol di.")
+                    context.startActivity(web)
+                    ActionResult(true, "WhatsApp pe ${resolved.first} ki chat khol di.") to true
                 } catch (e: Exception) {
-                    ActionResult(false, "WhatsApp open nahi ho paya: ${e.message}")
+                    ActionResult(false, "WhatsApp open nahi hua: ${e.message}") to false
                 }
             }
         }
-        return openApp("WhatsApp")
+        // Fallback: open WhatsApp directly so Accessibility can search contact name!
+        val opened = openApp("WhatsApp")
+        return opened to false
+    }
+
+    fun isPackageInstalled(pkg: String): Boolean = try {
+        context.packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     fun openApp(appName: String): ActionResult {
         val lower = appName.trim().lowercase(Locale.ROOT)
         val pm = context.packageManager
 
-        if (lower == "camera") {
+        if (lower == "camera" || lower == "camra") {
             return try {
-                val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(i)
+                context.startActivity(Intent(MediaStore.ACTION_IMAGE_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 ActionResult(true, "Camera khol diya.")
             } catch (_: Exception) {
                 ActionResult(false, "Camera open nahi ho paya.")
             }
         }
 
-        // Known alias lookup first
         appAliases[lower]?.let { pkg ->
             pm.getLaunchIntentForPackage(pkg)?.let { launch ->
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -171,7 +275,6 @@ class PhoneTools(private val context: Context) {
             }
         }
 
-        // Scan installed launcher apps by label
         val apps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
         for (app in apps) {
             val label = pm.getApplicationLabel(app)?.toString()?.lowercase(Locale.ROOT) ?: continue
@@ -185,6 +288,36 @@ class PhoneTools(private val context: Context) {
         return ActionResult(false, "'$appName' app phone me nahi mila.")
     }
 
+    fun openMapsNavigation(destination: String): ActionResult {
+        return try {
+            val uri = Uri.parse("google.navigation:q=${URLEncoder.encode(destination, "UTF-8")}")
+            val i = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(i)
+            ActionResult(true, "Google Maps pe '$destination' ka rasta laga diya!")
+        } catch (_: Exception) {
+            val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode(destination, "UTF-8")}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(web)
+            ActionResult(true, "Maps pe '$destination' khol diya.")
+        }
+    }
+
+    fun playMusic(query: String): ActionResult {
+        return try {
+            val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(i)
+            ActionResult(true, "'$query' play kar raha hoon.")
+        } catch (_: Exception) {
+            youtubeSearch(query)
+        }
+    }
+
     fun youtubeSearch(query: String): ActionResult {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val ytIntent = Intent(Intent.ACTION_SEARCH).apply {
@@ -196,14 +329,10 @@ class PhoneTools(private val context: Context) {
             context.startActivity(ytIntent)
             ActionResult(true, "YouTube pe '$query' search kar diya.")
         } catch (_: Exception) {
-            try {
-                val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(web)
-                ActionResult(true, "YouTube pe '$query' search khol diya.")
-            } catch (e: Exception) {
-                ActionResult(false, "YouTube search fail: ${e.message}")
-            }
+            val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(web)
+            ActionResult(true, "YouTube pe '$query' search khol diya.")
         }
     }
 
@@ -234,9 +363,7 @@ class PhoneTools(private val context: Context) {
         }
         return try {
             context.startActivity(intent)
-            val hh = hour.toString().padStart(2, '0')
-            val mm = minute.toString().padStart(2, '0')
-            ActionResult(true, "$hh:$mm ka alarm laga diya.")
+            ActionResult(true, "${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')} ka alarm laga diya.")
         } catch (e: Exception) {
             ActionResult(false, "Alarm set nahi hua: ${e.message}")
         }
@@ -265,7 +392,7 @@ class PhoneTools(private val context: Context) {
                 cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             } ?: return ActionResult(false, "Flashlight hardware nahi mila.")
             cm.setTorchMode(cameraId, enabled)
-            ActionResult(true, if (enabled) "Torch on kar diya." else "Torch off kar diya.")
+            ActionResult(true, if (enabled) "Torch ON kar diya!" else "Torch OFF kar diya!")
         } catch (e: Exception) {
             ActionResult(false, "Torch control fail: ${e.message}")
         }
@@ -303,27 +430,59 @@ class PhoneTools(private val context: Context) {
     }
 
     fun openSettings(section: String): ActionResult {
-        val action = when (section) {
-            "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
-            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
-            "display" -> Settings.ACTION_DISPLAY_SETTINGS
-            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
-            "smart_lock" -> Settings.ACTION_SECURITY_SETTINGS
-            "app" -> {
-                val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(i)
-                return ActionResult(true, "ZEVON App Info khol diya. Restricted settings allow karne ke liye upar 3-dot menu check karo.")
+        val intent = when (section) {
+            "hotspot" -> Intent().apply {
+                component = ComponentName("com.android.settings", "com.android.settings.TetherSettings")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            else -> Settings.ACTION_SETTINGS
-        }
+            "wifi" -> Intent(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS)
+            "data" -> Intent(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIRELESS_SETTINGS)
+            "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+            "display", "darkmode", "autorotate" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            "dnd", "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            "battery" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            "sync" -> Intent(Settings.ACTION_SYNC_SETTINGS)
+            "accessibility" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            "smart_lock" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
+            "app" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
         return try {
-            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            val label = if (section == "smart_lock") "Security / Extend Unlock settings khol di." else "${section.uppercase()} settings khol di."
-            ActionResult(true, label)
+            context.startActivity(intent)
+            ActionResult(true, "${section.replaceFirstChar { it.uppercase() }} settings khol di.")
+        } catch (_: Exception) {
+            // Fallback for Realme UI/HyperOS custom TetherSettings class names
+            val fallback = when (section) {
+                "hotspot" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                else -> Intent(Settings.ACTION_SETTINGS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(fallback)
+            ActionResult(true, "${section.replaceFirstChar { it.uppercase() }} settings khol di.")
+        }
+    }
+
+    suspend fun fireWebhook(hook: WebhookConnector, command: String): ActionResult = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("connector", hook.name)
+                put("trigger", hook.trigger)
+                put("command", command)
+                put("device", prefs.deviceName)
+                put("owner", "Mayank Mandrai")
+            }.toString()
+            val req = Request.Builder()
+                .url(hook.url)
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) ActionResult(true, "'${hook.name}' connector trigger ho gaya!")
+                else ActionResult(false, "'${hook.name}' webhook error (${res.code}).")
+            }
         } catch (e: Exception) {
-            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            ActionResult(true, "Settings khol di.")
+            ActionResult(false, "'${hook.name}' connect nahi hua: ${e.message}")
         }
     }
 

@@ -3,6 +3,20 @@ package com.mayankmandrai.zevon.core
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class SavedContact(
+    val name: String,
+    val phone: String,
+    val aliases: String = "" // comma-separated: "rahul bhaiya, bhai, bro"
+)
+
+data class WebhookConnector(
+    val name: String,
+    val trigger: String,
+    val url: String
+)
 
 class ZevonPrefs(context: Context) {
 
@@ -59,6 +73,101 @@ class ZevonPrefs(context: Context) {
     var floatingOrbEnabled: Boolean
         get() = prefs.getBoolean("floating_orb_enabled", false)
         set(value) = prefs.edit().putBoolean("floating_orb_enabled", value).apply()
+
+    // --- Saved Custom Contacts / Nickname Aliases ---
+    fun getSavedContacts(): List<SavedContact> {
+        val raw = prefs.getString("saved_contacts_json", "[]") ?: "[]"
+        val out = mutableListOf<SavedContact>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name").trim()
+                val phone = o.optString("phone").trim()
+                val aliases = o.optString("aliases").trim()
+                if (name.isNotEmpty() && phone.isNotEmpty()) {
+                    out.add(SavedContact(name, phone, aliases))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun addOrUpdateContact(contact: SavedContact) {
+        val list = getSavedContacts().toMutableList()
+        val existingIdx = list.indexOfFirst {
+            it.name.equals(contact.name, ignoreCase = true) ||
+                it.phone.replace(Regex("[^\\d]"), "") == contact.phone.replace(Regex("[^\\d]"), "")
+        }
+        if (existingIdx >= 0) list[existingIdx] = contact else list.add(contact)
+        saveContactsList(list)
+    }
+
+    fun removeContact(name: String) {
+        val list = getSavedContacts().filterNot { it.name.equals(name, ignoreCase = true) }
+        saveContactsList(list)
+    }
+
+    private fun saveContactsList(list: List<SavedContact>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().apply {
+                put("name", it.name)
+                put("phone", it.phone)
+                put("aliases", it.aliases)
+            })
+        }
+        prefs.edit().putString("saved_contacts_json", arr.toString()).apply()
+    }
+
+    // --- Custom Webhook / Smart Home / n8n / IFTTT Connectors ---
+    fun getWebhooks(): List<WebhookConnector> {
+        val raw = prefs.getString("webhook_connectors_json", "[]") ?: "[]"
+        val out = mutableListOf<WebhookConnector>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name").trim()
+                val trigger = o.optString("trigger").trim()
+                val url = o.optString("url").trim()
+                if (name.isNotEmpty() && url.isNotEmpty()) {
+                    out.add(WebhookConnector(name, trigger.ifEmpty { name.lowercase() }, url))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun addOrUpdateWebhook(hook: WebhookConnector) {
+        val list = getWebhooks().toMutableList()
+        val idx = list.indexOfFirst { it.name.equals(hook.name, ignoreCase = true) }
+        if (idx >= 0) list[idx] = hook else list.add(hook)
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().apply {
+                put("name", it.name)
+                put("trigger", it.trigger)
+                put("url", it.url)
+            })
+        }
+        prefs.edit().putString("webhook_connectors_json", arr.toString()).apply()
+    }
+
+    fun removeWebhook(name: String) {
+        val list = getWebhooks().filterNot { it.name.equals(name, ignoreCase = true) }
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().apply {
+                put("name", it.name)
+                put("trigger", it.trigger)
+                put("url", it.url)
+            })
+        }
+        prefs.edit().putString("webhook_connectors_json", arr.toString()).apply()
+    }
 
     private fun defaultDeviceName(): String {
         val m = Build.MODEL.orEmpty()

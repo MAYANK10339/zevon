@@ -325,10 +325,60 @@ object LocalNlpRouter {
             }
         }
 
-        // System Settings panels
-        if (lower.contains("wifi") || lower.contains("wi-fi")) return ZevonAction.OpenSettings("wifi")
-        if (lower.contains("bluetooth")) return ZevonAction.OpenSettings("bluetooth")
-        if (lower.contains("accessibility setting")) return ZevonAction.OpenSettings("accessibility")
+        // Voice Add Contact: "contact add kar Rahul Bhaiya 9876543210"
+        Regex("^(?:save|add)\\s+contact\\s+(.+?)\\s+(\\+?\\d{6,15})$", RegexOption.IGNORE_CASE).find(text)?.let {
+            return ZevonAction.AddContact(it.groupValues[1].trim(), it.groupValues[2].trim())
+        }
+        Regex("^contact\\s+(?:add|save)\\s*(?:karo|kar)?\\s+(.+?)\\s+(\\+?\\d{6,15})$", RegexOption.IGNORE_CASE).find(text)?.let {
+            return ZevonAction.AddContact(it.groupValues[1].trim(), it.groupValues[2].trim())
+        }
+
+        // Google Maps Navigation
+        Regex("(?:maps?\\s+(?:pe|par|me)\\s+|navigate\\s+to\\s+)(.+?)(?:\\s+ka\\s+rasta|\\s+navigate|\\s+dikhao|\\s+dikha|\\s+chalo)?$", RegexOption.IGNORE_CASE).find(text)?.let {
+            val dest = it.groupValues[1].trim()
+            if (dest.isNotEmpty() && !isJustOpenWord(dest)) return ZevonAction.MapsNavigate(dest)
+        }
+
+        // Play Music / Song
+        Regex("^(?:play\\s+song|play|gaana\\s+chala(?:o)?|song\\s+chala(?:o)?)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let {
+            val q = it.groupValues[1].trim()
+            if (q.isNotEmpty()) return ZevonAction.PlayMusic(q)
+        }
+
+        // System Settings & Quick-Settings Toggles (Hotspot, Wi-Fi, BT, Data, Location, Airplane, Dark Mode, DND, Auto-Rotate, Battery Saver, Sync)
+        val turnOn: Boolean? = when {
+            lower.contains(" off") || lower.contains("band") || lower.contains("disable") || lower.contains("hatao") -> false
+            lower.contains(" on") || lower.contains("chalu") || lower.contains("enable") || lower.contains("start") || lower.contains("laga") -> true
+            else -> null
+        }
+        when {
+            lower.contains("hotspot") || lower.contains("hot spot") || lower.contains("tether") ->
+                return ZevonAction.QuickToggle("hotspot", turnOn)
+            lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("wlan") ->
+                return ZevonAction.QuickToggle("wifi", turnOn)
+            lower.contains("bluetooth") || lower.contains("bt ") ->
+                return ZevonAction.QuickToggle("bluetooth", turnOn)
+            lower.contains("mobile data") || lower.contains("internet on") || lower.contains("internet off") ||
+                lower.contains("data on") || lower.contains("data off") || lower.contains("data band") || lower.contains("data chalu") ||
+                lower.contains("net on") || lower.contains("net off") || lower.contains("net band") || lower.contains("net chalu") ->
+                return ZevonAction.QuickToggle("data", turnOn)
+            lower.contains("location") || lower.contains("gps") ->
+                return ZevonAction.QuickToggle("location", turnOn)
+            lower.contains("airplane") || lower.contains("aeroplane") || lower.contains("flight mode") ->
+                return ZevonAction.QuickToggle("airplane", turnOn)
+            lower.contains("auto rotate") || lower.contains("auto-rotate") || lower.contains("rotation") ->
+                return ZevonAction.QuickToggle("autorotate", turnOn)
+            lower.contains("dark mode") || lower.contains("dark theme") ->
+                return ZevonAction.QuickToggle("darkmode", turnOn)
+            lower.contains("dnd") || lower.contains("do not disturb") ->
+                return ZevonAction.QuickToggle("dnd", turnOn)
+            lower.contains("battery saver") || lower.contains("power saving") ->
+                return ZevonAction.QuickToggle("battery", turnOn)
+            lower.contains("auto sync") ->
+                return ZevonAction.QuickToggle("sync", turnOn)
+            lower.contains("accessibility setting") ->
+                return ZevonAction.OpenSettings("accessibility")
+        }
 
         // Global Navigation
         if (lower.contains("screenshot") || lower.contains("screen shot")) return ZevonAction.UiGlobal("screenshot")

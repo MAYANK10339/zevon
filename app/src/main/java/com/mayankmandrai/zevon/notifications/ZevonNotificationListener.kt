@@ -38,7 +38,16 @@ class ZevonNotificationListener : NotificationListenerService() {
             "com.android.mms" to "Messages"
         )
 
-        fun isEnabled(): Boolean = instance != null
+        fun isEnabled(context: android.content.Context? = null): Boolean {
+            if (instance != null) return true
+            if (context == null) return false
+            return try {
+                androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context)
+                    .contains(context.packageName)
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun getRecent(limit: Int = 5): List<NotifEntry> = synchronized(recent) {
             recent.take(limit)

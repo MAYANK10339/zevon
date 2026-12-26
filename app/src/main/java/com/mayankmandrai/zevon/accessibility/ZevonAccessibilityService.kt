@@ -2,23 +2,26 @@ package com.mayankmandrai.zevon.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
+import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.mayankmandrai.zevon.core.ActionResult
 
 /**
- * ZEVON UI Automation Service.
- * Executes user-commanded taps, typing, Reels/Shorts scrolling, global actions,
- * and WhatsApp/Instagram/YouTube UI macros.
- *
- * Security: Strictly blocks reading/interacting with banking, UPI, password manager,
- * and lock-screen PIN/credential packages.
+ * ZEVON UI Automation Service (v1.2.0).
+ * - Quick-Settings Tile Auto-Toggle (Hotspot, Wi-Fi, Bluetooth, Mobile Data, Location,
+ *   Airplane Mode, Auto-Rotate, Dark Mode, DND, Battery Saver) on Realme UI 6.0 & HyperOS!
+ * - Smart Retry Polling for WhatsApp Send / Voice Call / Video Call (by view ID + label!)
+ * - Reels/Shorts gestures, Like/Subscribe/Comment, Delete/Unsend
+ * - Banking/UPI/password-manager security blocklist
  */
 class ZevonAccessibilityService : AccessibilityService() {
 
@@ -31,20 +34,35 @@ class ZevonAccessibilityService : AccessibilityService() {
         var currentPackage: String = ""
             private set
 
-        fun isEnabled(): Boolean = instance != null
+        /** Checks both live instance AND system Accessibility setting so UI shows accurate green badge. */
+        fun isEnabled(context: Context? = null): Boolean {
+            if (instance != null) return true
+            if (context == null) return false
+            return try {
+                val enabled = Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                ) ?: return false
+                val expected = ComponentName(context, ZevonAccessibilityService::class.java).flattenToString()
+                enabled.contains(expected, ignoreCase = true) ||
+                    enabled.contains("${context.packageName}/.accessibility.ZevonAccessibilityService", ignoreCase = true)
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         private val BLOCKED_PACKAGES = setOf(
-            "com.google.android.apps.nbu.paisa.user", // GPay
-            "com.phonepe.app",                        // PhonePe
-            "net.one97.paytm",                        // Paytm
-            "in.org.npci.upiapp",                     // BHIM
-            "com.sbi.lotusintouch",                   // YONO SBI
-            "com.csam.icici.bank.imobile",            // iMobile
-            "com.snapwork.hdfc",                      // HDFC
-            "com.axis.mobile",                        // Axis
-            "com.msf.kbank.mobile",                   // Kotak
-            "com.x8bit.bitwarden",                    // Bitwarden
-            "com.agilebits.onepassword",              // 1Password
+            "com.google.android.apps.nbu.paisa.user",
+            "com.phonepe.app",
+            "net.one97.paytm",
+            "in.org.npci.upiapp",
+            "com.sbi.lotusintouch",
+            "com.csam.icici.bank.imobile",
+            "com.snapwork.hdfc",
+            "com.axis.mobile",
+            "com.msf.kbank.mobile",
+            "com.x8bit.bitwarden",
+            "com.agilebits.onepassword",
             "com.android.systemui.keyguard"
         )
 
@@ -54,12 +72,26 @@ class ZevonAccessibilityService : AccessibilityService() {
             "follow" to listOf("follow"),
             "comment" to listOf("comment", "comments", "add a comment", "reply"),
             "share" to listOf("share"),
-            "send" to listOf("send", "post", "submit"),
+            "send" to listOf("send", "send message", "post", "submit", "भेजें"),
             "video_call" to listOf("video call", "start video call", "video"),
             "voice_call" to listOf("voice call", "audio call", "call"),
             "delete" to listOf("delete", "delete for everyone", "delete message"),
             "unsend" to listOf("unsend", "unsend message", "delete for everyone"),
             "search" to listOf("search", "search icon")
+        )
+
+        private val TILE_LABELS = mapOf(
+            "hotspot" to listOf("personal hotspot", "mobile hotspot", "hotspot", "wi-fi hotspot"),
+            "wifi" to listOf("wi-fi", "wifi", "wlan"),
+            "bluetooth" to listOf("bluetooth"),
+            "data" to listOf("mobile data", "cellular data", "data"),
+            "location" to listOf("location", "gps"),
+            "airplane" to listOf("airplane mode", "flight mode", "aeroplane mode"),
+            "autorotate" to listOf("auto-rotate", "auto rotate", "rotation", "portrait"),
+            "darkmode" to listOf("dark mode", "dark theme"),
+            "dnd" to listOf("do not disturb", "dnd", "silent"),
+            "battery" to listOf("power saving mode", "battery saver", "power saving"),
+            "sync" to listOf("auto-sync", "sync")
         )
     }
 
@@ -89,6 +121,58 @@ class ZevonAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /**
+     * Pulls down Quick Settings panel on Realme UI 6.0 / HyperOS and taps the matching tile
+     * (Hotspot, Wi-Fi, Bluetooth, Mobile Data, Location, Dark Mode, Airplane, DND, Auto-Rotate).
+     * Automatically skips toggling if the tile already appears to be in the requested ON/OFF state.
+     */
+    fun toggleQuickSettingTile(settingKey: String, turnOn: Boolean?, onFallback: () -> Unit): ActionResult {
+        val labels = TILE_LABELS[settingKey] ?: listOf(settingKey)
+        val opened = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        if (!opened) {
+            onFallback()
+            return ActionResult(false, "Quick settings open nahi hui, ${settingKey} settings khol raha hoon.")
+        }
+
+        retryAction(maxAttempts = 6, delayMs = 450L, action = {
+            val root = rootInActiveWindow ?: return@retryAction false
+            for (lbl in labels) {
+                val node = findNodeByTextOrDesc(root, lbl, exactFirst = true) ?: continue
+                // Check if already in desired state via isChecked / contentDesc / text
+                val stateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    node.stateDescription?.toString().orEmpty()
+                } else ""
+                val desc = "${node.text?.toString().orEmpty()} ${node.contentDescription?.toString().orEmpty()} $stateDesc".lowercase()
+                val looksOn = node.isChecked || desc.contains(", on") || desc.endsWith(" on") || desc.contains("enabled")
+                val looksOff = desc.contains(", off") || desc.endsWith(" off") || desc.contains("disabled")
+                if (turnOn == true && looksOn) {
+                    // Already ON — close shade and done
+                    handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 300L)
+                    return@retryAction true
+                }
+                if (turnOn == false && looksOff) {
+                    handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 300L)
+                    return@retryAction true
+                }
+                if (clickNodeOrParent(node)) {
+                    handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 650L)
+                    return@retryAction true
+                }
+            }
+            false
+        }, onExhausted = {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            onFallback()
+        })
+
+        val stateTxt = when (turnOn) {
+            true -> "ON"
+            false -> "OFF"
+            null -> "toggle"
+        }
+        return ActionResult(true, "${settingKey.replaceFirstChar { it.uppercase() }} $stateTxt kar raha hoon (Quick Settings se)...")
+    }
+
     fun performGlobalCommand(command: String): ActionResult {
         return when (command) {
             "home" -> okOrFail(performGlobalAction(GLOBAL_ACTION_HOME), "Home screen pe aa gaya.")
@@ -99,16 +183,12 @@ class ZevonAccessibilityService : AccessibilityService() {
             "lock_screen" -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     okOrFail(performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN), "Screen lock kar di.")
-                } else {
-                    ActionResult(false, "Lock action Android 9+ me supported hai.")
-                }
+                } else ActionResult(false, "Lock action Android 9+ me supported hai.")
             }
             "screenshot" -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     okOrFail(performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT), "Screenshot le liya!")
-                } else {
-                    ActionResult(false, "Screenshot Android 9+ me supported hai.")
-                }
+                } else ActionResult(false, "Screenshot Android 9+ me supported hai.")
             }
             else -> ActionResult(false, "Unknown global command: $command")
         }
@@ -128,7 +208,6 @@ class ZevonAccessibilityService : AccessibilityService() {
             "right" -> listOf(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 300f)
             else -> listOf(cx, h * 0.75f, cx, h * 0.25f, 320f)
         }
-
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
@@ -178,55 +257,96 @@ class ZevonAccessibilityService : AccessibilityService() {
         }
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val typed = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        if (!typed) {
-            return ActionResult(false, "Text box me type nahi ho paya.")
-        }
+        if (!typed) return ActionResult(false, "Text box me type nahi ho paya.")
         if (sendAfter) {
-            handler.postDelayed({
-                tapByAlias("send")
-            }, 350L)
+            handler.postDelayed({ clickWhatsAppSendOrAlias() }, 400L)
             return ActionResult(true, "'$text' type karke send kar raha hoon.")
         }
         return ActionResult(true, "'$text' type kar diya.")
     }
 
-    fun scheduleWhatsAppSendAfterOpen(message: String) {
-        handler.postDelayed({
-            if (isBlocked()) return@postDelayed
-            // Deep link usually prefills message, so first try clicking Send directly
-            val sendRes = tapByAlias("send")
-            if (!sendRes.ok && message.isNotBlank()) {
-                typeText(message, true)
-            }
-        }, 1600L)
+    /**
+     * Smart retry polling loop for WhatsApp auto-send (works on slow Helio G88 Realme C55!).
+     * Tries WhatsApp native view IDs first (`com.whatsapp:id/send`), then text/contentDescription.
+     */
+    fun scheduleWhatsAppSendAfterOpen(message: String, targetName: String = "", resolvedByPhone: Boolean = true) {
+        if (resolvedByPhone) {
+            retryAction(maxAttempts = 12, delayMs = 550L, action = {
+                if (isBlocked()) return@retryAction true
+                val pkg = currentPackage.lowercase()
+                if (!pkg.contains("whatsapp")) return@retryAction false
+                // First try clicking prefilled Send button
+                if (clickWhatsAppSendOrAlias()) return@retryAction true
+                // If input box is visible and empty, fill it & wait next tick to click send
+                val root = rootInActiveWindow ?: return@retryAction false
+                val box = findEditableNode(root)
+                if (box != null && box.text.isNullOrBlank() && message.isNotBlank()) {
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
+                    }
+                    box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    handler.postDelayed({ clickWhatsAppSendOrAlias() }, 400L)
+                    return@retryAction true
+                }
+                false
+            })
+        } else {
+            // Contact wasn't matched by number — search inside WhatsApp UI!
+            retryAction(maxAttempts = 10, delayMs = 600L, action = {
+                if (!currentPackage.lowercase().contains("whatsapp")) return@retryAction false
+                val root = rootInActiveWindow ?: return@retryAction false
+                val searchBtn = findByViewId(root, "com.whatsapp:id/menuitem_search")
+                    ?: findNodeByTextOrDesc(root, "Search", true)
+                    ?: return@retryAction false
+                if (!clickNodeOrParent(searchBtn)) return@retryAction false
+                handler.postDelayed({
+                    typeText(targetName, sendAfter = false)
+                    handler.postDelayed({
+                        if (tapByLabel(targetName).ok) {
+                            handler.postDelayed({
+                                if (message.isNotBlank()) typeText(message, sendAfter = true)
+                            }, 700L)
+                        }
+                    }, 900L)
+                }, 450L)
+                true
+            })
+        }
     }
 
     fun scheduleCallButtonAfterOpen(video: Boolean) {
-        handler.postDelayed({
-            if (isBlocked()) return@postDelayed
-            tapByAlias(if (video) "video_call" else "voice_call")
-        }, 1500L)
+        retryAction(maxAttempts = 10, delayMs = 550L, action = {
+            if (!currentPackage.lowercase().contains("whatsapp")) return@retryAction false
+            val root = rootInActiveWindow ?: return@retryAction false
+            val id = if (video) "com.whatsapp:id/menuitem_video_call" else "com.whatsapp:id/menuitem_call"
+            val byId = findByViewId(root, id)
+            if (byId != null && clickNodeOrParent(byId)) return@retryAction true
+            tapByAlias(if (video) "video_call" else "voice_call").ok
+        })
+    }
+
+    private fun clickWhatsAppSendOrAlias(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        for (id in listOf("com.whatsapp:id/send", "com.whatsapp.w4b:id/send")) {
+            val n = findByViewId(root, id)
+            if (n != null && clickNodeOrParent(n)) return true
+        }
+        return tapByAlias("send").ok
     }
 
     fun triggerDeleteOrUnsendMenu(forEveryone: Boolean): ActionResult {
         if (isBlocked()) return ActionResult(false, "Banking/UPI apps pe blocked hai.")
         val root = rootInActiveWindow ?: return ActionResult(false, "Screen read nahi ho rahi.")
 
-        // First try if Delete / Unsend menu is already visible on screen
         if (forEveryone && tapByLabel("Delete for everyone").ok) {
             return ActionResult(true, "'Delete for everyone' tap kar diya!")
         }
-        if (tapByAlias("unsend").ok) {
-            return ActionResult(true, "Unsend button tap kar diya!")
-        }
+        if (tapByAlias("unsend").ok) return ActionResult(true, "Unsend button tap kar diya!")
         if (tapByAlias("delete").ok) {
-            handler.postDelayed({
-                if (forEveryone) tapByLabel("Delete for everyone")
-            }, 400L)
+            handler.postDelayed({ if (forEveryone) tapByLabel("Delete for everyone") }, 450L)
             return ActionResult(true, "Delete menu khol diya.")
         }
 
-        // Otherwise long-press the bottom-most message bubble on the right side (sent by user)
         val candidate = findBottomRightMessageBubble(root)
         if (candidate != null) {
             val rect = Rect()
@@ -235,9 +355,7 @@ class ZevonAccessibilityService : AccessibilityService() {
             handler.postDelayed({
                 if (tapByAlias("unsend").ok) return@postDelayed
                 if (tapByAlias("delete").ok) {
-                    handler.postDelayed({
-                        if (forEveryone) tapByLabel("Delete for everyone")
-                    }, 450L)
+                    handler.postDelayed({ if (forEveryone) tapByLabel("Delete for everyone") }, 450L)
                 }
             }, 650L)
             return ActionResult(true, "Last message select karke delete/unsend try kar raha hoon.")
@@ -246,23 +364,20 @@ class ZevonAccessibilityService : AccessibilityService() {
     }
 
     fun scheduleOpenInstagramDmAndRun(targetName: String, message: String?, isCall: Boolean, video: Boolean) {
-        // Opens Instagram then attempts tapping DM icon -> search target -> type/call
-        handler.postDelayed({
-            if (isBlocked()) return@postDelayed
-            tapByLabel("Messages")
+        retryAction(maxAttempts = 10, delayMs = 600L, action = {
+            if (!currentPackage.lowercase().contains("instagram")) return@retryAction false
+            if (!tapByLabel("Messages").ok && !tapByLabel("Direct").ok) return@retryAction false
             handler.postDelayed({
                 if (targetName.isNotBlank()) {
                     tapByLabel(targetName)
                     handler.postDelayed({
-                        if (isCall) {
-                            tapByAlias(if (video) "video_call" else "voice_call")
-                        } else if (!message.isNullOrBlank()) {
-                            typeText(message, true)
-                        }
+                        if (isCall) tapByAlias(if (video) "video_call" else "voice_call")
+                        else if (!message.isNullOrBlank()) typeText(message, true)
                     }, 900L)
                 }
             }, 1100L)
-        }, 1600L)
+            true
+        })
     }
 
     fun buildSanitizedUiSnapshot(): String {
@@ -275,15 +390,39 @@ class ZevonAccessibilityService : AccessibilityService() {
         return sb.toString()
     }
 
+    private fun retryAction(
+        maxAttempts: Int,
+        delayMs: Long,
+        action: () -> Boolean,
+        onExhausted: () -> Unit = {}
+    ) {
+        var attempt = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                attempt++
+                if (action()) return
+                if (attempt < maxAttempts) handler.postDelayed(this, delayMs)
+                else onExhausted()
+            }
+        }
+        handler.postDelayed(runnable, delayMs)
+    }
+
+    private fun findByViewId(root: AccessibilityNodeInfo, id: String): AccessibilityNodeInfo? {
+        return try {
+            root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun collectLabels(node: AccessibilityNodeInfo?, out: MutableSet<String>, depth: Int) {
         if (node == null || depth > 10 || out.size >= 45) return
         val txt = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         if (txt.isNotEmpty() && txt.length <= 60) out.add(if (node.isClickable) "[btn] $txt" else txt)
         else if (desc.isNotEmpty() && desc.length <= 60) out.add(if (node.isClickable) "[btn] $desc" else desc)
-        for (i in 0 until node.childCount) {
-            collectLabels(node.getChild(i), out, depth + 1)
-        }
+        for (i in 0 until node.childCount) collectLabels(node.getChild(i), out, depth + 1)
     }
 
     private fun findEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -318,14 +457,9 @@ class ZevonAccessibilityService : AccessibilityService() {
         if (node == null) return
         val t = node.text?.toString()?.lowercase()?.trim().orEmpty()
         val d = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
-        if (t == q || d == q) {
-            exact.add(node)
-        } else if ((t.isNotEmpty() && t.contains(q)) || (d.isNotEmpty() && d.contains(q))) {
-            partial.add(node)
-        }
-        for (i in 0 until node.childCount) {
-            walkMatch(node.getChild(i), q, exact, partial)
-        }
+        if (t == q || d == q) exact.add(node)
+        else if ((t.isNotEmpty() && t.contains(q)) || (d.isNotEmpty() && d.contains(q))) partial.add(node)
+        for (i in 0 until node.childCount) walkMatch(node.getChild(i), q, exact, partial)
     }
 
     private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
@@ -338,7 +472,6 @@ class ZevonAccessibilityService : AccessibilityService() {
             cur = cur.parent
             hops++
         }
-        // Gesture tap fallback at node bounds center
         val rect = Rect()
         node.getBoundsInScreen(rect)
         if (!rect.isEmpty) {

@@ -3,8 +3,8 @@
 **Target Devices:** Realme C55 (Realme UI 6.0 / Android 15) & Poco X6 (HyperOS)
 
 ## Download APK (Direct Install)
-- **Latest APK (`v1.1.0`, Unlocked + 404 Fixed):** [Download ZEVON-v1.1-MayankMandrai.apk](https://github.com/MAYANK10339/zevon/raw/main/releases/ZEVON-v1.1-MayankMandrai.apk)
-- **Releases Page:** https://github.com/MAYANK10339/zevon/releases/tag/v1.1.0
+- **Latest APK (`v1.2.0`, Hotspot/WA Fix + Contacts + Connectors + Green Status):** [Download ZEVON-v1.2-MayankMandrai.apk](https://github.com/MAYANK10339/zevon/raw/main/releases/ZEVON-v1.2-MayankMandrai.apk)
+- **Releases Page:** https://github.com/MAYANK10339/zevon/releases/tag/v1.2.0
 
 ## Features
 - **Hinglish / Hindi / English Voice Engine** (Android `SpeechRecognizer` + `TextToSpeech`)

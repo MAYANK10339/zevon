@@ -18,6 +18,15 @@ class ZevonExecutor(private val context: Context) {
     private val peer = PeerSyncClient(prefs)
 
     suspend fun execute(rawCommand: String, fromPeer: Boolean = false): ActionResult {
+        // 1. Check custom Webhook / Smart Home / IFTTT / n8n connectors FIRST
+        val lower = rawCommand.lowercase().trim()
+        prefs.getWebhooks().firstOrNull { hook ->
+            val trig = hook.trigger.lowercase().trim()
+            trig.isNotEmpty() && lower.contains(trig)
+        }?.let { hook ->
+            return tools.fireWebhook(hook, rawCommand)
+        }
+
         val action = LocalNlpRouter.parse(rawCommand)
         return runAction(action, fromPeer)
     }
@@ -29,18 +38,25 @@ class ZevonExecutor(private val context: Context) {
             is ZevonAction.SpeakOnly -> ActionResult(true, action.reply)
             is ZevonAction.Call -> tools.placeCall(action.target, action.dialOnly)
 
+            is ZevonAction.AddContact -> {
+                prefs.addOrUpdateContact(SavedContact(action.name, action.phone, action.aliases))
+                ActionResult(true, "Saved contact: ${action.name} (${action.phone})! Ab naam ya nickname se call/WhatsApp bol sakte ho.")
+            }
+
+            is ZevonAction.TriggerWebhook -> tools.fireWebhook(action.connector, action.rawCommand)
+
             is ZevonAction.WhatsAppSend -> {
-                val open = tools.openWhatsAppChat(action.target, action.message)
+                val (open, resolvedByPhone) = tools.openWhatsAppChat(action.target, action.message)
                 if (open.ok && acc != null) {
-                    acc.scheduleWhatsAppSendAfterOpen(action.message)
+                    acc.scheduleWhatsAppSendAfterOpen(action.message, action.target, resolvedByPhone)
                     ActionResult(true, "WhatsApp pe ${action.target} ko '${action.message}' bhej raha hoon!")
                 } else if (open.ok) {
-                    ActionResult(true, "${open.reply} (Auto-send ke liye Accessibility ON karo.)")
+                    ActionResult(true, "${open.reply} (Auto-send ke liye Settings me Accessibility ON karo.)")
                 } else open
             }
 
             is ZevonAction.WhatsAppCall -> {
-                val open = tools.openWhatsAppChat(action.target)
+                val (open, _) = tools.openWhatsAppChat(action.target)
                 if (open.ok && acc != null) {
                     acc.scheduleCallButtonAfterOpen(action.video)
                     ActionResult(true, "WhatsApp ${if (action.video) "video" else "voice"} call ${action.target} ko laga raha hoon.")
@@ -77,6 +93,8 @@ class ZevonExecutor(private val context: Context) {
 
             is ZevonAction.YouTubeSearch -> tools.youtubeSearch(action.query)
             is ZevonAction.GoogleSearch -> tools.googleSearch(action.query)
+            is ZevonAction.MapsNavigate -> tools.openMapsNavigation(action.destination)
+            is ZevonAction.PlayMusic -> tools.playMusic(action.query)
             is ZevonAction.OpenApp -> tools.openApp(action.appName)
             is ZevonAction.SetAlarm -> tools.setAlarm(action.hour, action.minute, action.label)
             is ZevonAction.SetTimer -> tools.setTimer(action.seconds, action.label)
@@ -85,6 +103,17 @@ class ZevonExecutor(private val context: Context) {
             is ZevonAction.Brightness -> tools.openSettings("display")
             is ZevonAction.OpenSettings -> tools.openSettings(action.section)
             is ZevonAction.StopRing -> tools.stopFindPhoneRing()
+
+            is ZevonAction.QuickToggle -> {
+                if (acc != null) {
+                    acc.toggleQuickSettingTile(action.setting, action.turnOn) {
+                        tools.openSettings(action.setting)
+                    }
+                } else {
+                    tools.openSettings(action.setting)
+                    ActionResult(true, "${action.setting} settings khol di. Direct ON/OFF toggle ke liye Settings me Accessibility ON karo.")
+                }
+            }
 
             is ZevonAction.UiGlobal -> {
                 if (action.command == "wake") tools.wakeScreen()
@@ -120,7 +149,7 @@ class ZevonExecutor(private val context: Context) {
             is ZevonAction.TimeAndDate -> ActionResult(true, tools.getTimeAndDateString())
 
             is ZevonAction.ReadNotifications -> {
-                if (!ZevonNotificationListener.isEnabled()) {
+                if (!ZevonNotificationListener.isEnabled(context)) {
                     ActionResult(false, "Messages padhne ke liye Settings me Notification Access ON karo.")
                 } else {
                     val items = ZevonNotificationListener.getRecent(4)
@@ -163,15 +192,15 @@ class ZevonExecutor(private val context: Context) {
                     "call" -> tools.placeCall(decision.target, false)
                     "dial" -> tools.placeCall(decision.target, true)
                     "whatsapp_send" -> {
-                        val r = tools.openWhatsAppChat(decision.target, decision.text)
-                        if (r.ok) acc?.scheduleWhatsAppSendAfterOpen(decision.text)
+                        val (r, resolved) = tools.openWhatsAppChat(decision.target, decision.text)
+                        if (r.ok) acc?.scheduleWhatsAppSendAfterOpen(decision.text, decision.target, resolved)
                     }
                     "whatsapp_call" -> {
-                        val r = tools.openWhatsAppChat(decision.target)
+                        val (r, _) = tools.openWhatsAppChat(decision.target)
                         if (r.ok) acc?.scheduleCallButtonAfterOpen(video = false)
                     }
                     "whatsapp_video_call" -> {
-                        val r = tools.openWhatsAppChat(decision.target)
+                        val (r, _) = tools.openWhatsAppChat(decision.target)
                         if (r.ok) acc?.scheduleCallButtonAfterOpen(video = true)
                     }
                     "whatsapp_delete" -> acc?.triggerDeleteOrUnsendMenu(forEveryone = true)
