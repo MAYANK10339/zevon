@@ -3,7 +3,7 @@
 **Target Devices:** Realme C55 (Realme UI 6.0 / Android 15) & Poco X6 (HyperOS)
 
 ## Download APK (Direct Install)
-- **Latest APK (`v1.0.0`):** [Download ZEVON-v1.0-MayankMandrai.apk](https://github.com/MAYANK10339/zevon/releases/download/v1.0.0/ZEVON-v1.0-MayankMandrai.apk)
+- **Latest APK (`v1.0.0`, 6.6 MB):** [Download ZEVON-v1.0-MayankMandrai.apk](https://github.com/MAYANK10339/zevon/raw/main/releases/ZEVON-v1.0-MayankMandrai.apk)
 - **Releases Page:** https://github.com/MAYANK10339/zevon/releases/tag/v1.0.0
 
 ## Features
