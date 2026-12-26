@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -104,14 +105,14 @@
             </intent-filter>
         </service>
 
-        <!-- Foreground Service: Embedded LAN Sync Server + Persistent Status -->
+        <!-- Foreground Service: Embedded LAN Sync Server + 24/7 Hands-Free Wake Word -->
         <service
             android:name=".sync.ZevonForegroundService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Personal dual-phone LAN command sync between Realme C55 and Poco X6" />
+                android:value="Personal dual-phone LAN command sync and 24/7 wake-word listening for ZEVON" />
         </service>
 
         <!-- Floating Draggable Zevon Orb Overlay -->

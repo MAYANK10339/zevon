@@ -64,6 +64,8 @@ class SettingsActivity : AppCompatActivity() {
         binding.etSyncPin.setText(prefs.syncPin)
         binding.etGeminiKey.setText(prefs.geminiApiKey)
         binding.etGeminiModel.setText(prefs.geminiModel)
+        binding.swAlwaysOnMic.isChecked = prefs.alwaysOnMic
+        binding.swHindiStt.isChecked = prefs.voiceLang == "hi-IN"
         binding.swTts.isChecked = prefs.ttsEnabled
         binding.swFloatingOrb.isChecked = prefs.floatingOrbEnabled
 
@@ -154,6 +156,14 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnSave.setOnClickListener {
             savePrefs()
             Toast.makeText(this, "Settings saved! Owner: Mayank Mandrai", Toast.LENGTH_SHORT).show()
+            val svc = Intent(this, com.mayankmandrai.zevon.sync.ZevonForegroundService::class.java).apply {
+                action = if (prefs.alwaysOnMic) {
+                    com.mayankmandrai.zevon.sync.ZevonForegroundService.ACTION_START_247
+                } else {
+                    com.mayankmandrai.zevon.sync.ZevonForegroundService.ACTION_STOP_247
+                }
+            }
+            ContextCompat.startForegroundService(this, svc)
             if (prefs.floatingOrbEnabled && Settings.canDrawOverlays(this)) {
                 startService(Intent(this, FloatingOverlayService::class.java))
             } else {
@@ -172,6 +182,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshStatusBadges() {
+        val accBound = ZevonAccessibilityService.instance != null
         val accOn = ZevonAccessibilityService.isEnabled(this)
         val notifOn = ZevonNotificationListener.isEnabled(this)
         val overlayOn = Settings.canDrawOverlays(this)
@@ -190,7 +201,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         val runtimeOk = grantedCount == runtimeList.size
 
-        val connectedCount = listOf(runtimeOk, accOn, notifOn, overlayOn, batteryOk).count { it }
+        val connectedCount = listOf(runtimeOk, accBound, notifOn, overlayOn, batteryOk).count { it }
         binding.tvCoreSummary.text = "Core Connected: $connectedCount/5 ${if (connectedCount == 5) "✓ ALL READY!" else "· Owner: Mayank Mandrai"}"
         binding.tvCoreSummary.setBackgroundResource(if (connectedCount == 5) R.drawable.bg_status_green else R.drawable.bg_status_amber)
 
@@ -202,9 +213,9 @@ class SettingsActivity : AppCompatActivity() {
         )
         applyRowState(
             binding.rowAccessibility,
-            accOn,
-            "✓ Accessibility Connected (Hotspot/WA/Reels Ready)",
-            "○ Accessibility OFF (Tap to Enable)"
+            accBound,
+            "✓ Accessibility LIVE & Bound (Hotspot/WA/Reels Ready)",
+            if (accOn) "◐ Accessibility Enabled — OFF→ON once karo (update ke baad)" else "○ Accessibility OFF (Tap to Enable)"
         )
         applyRowState(
             binding.rowNotifications,
@@ -411,6 +422,8 @@ class SettingsActivity : AppCompatActivity() {
         prefs.geminiApiKey = binding.etGeminiKey.text?.toString().orEmpty()
         val m = binding.etGeminiModel.text?.toString().orEmpty().trim()
         prefs.geminiModel = if (m.isBlank() || m == "gemini-2.5-flash") "auto" else m
+        prefs.alwaysOnMic = binding.swAlwaysOnMic.isChecked
+        prefs.voiceLang = if (binding.swHindiStt.isChecked) "hi-IN" else "en-IN"
         prefs.ttsEnabled = binding.swTts.isChecked
         prefs.floatingOrbEnabled = binding.swFloatingOrb.isChecked
     }

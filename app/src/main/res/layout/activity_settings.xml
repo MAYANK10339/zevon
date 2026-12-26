@@ -439,10 +439,26 @@
                 android:text="Test Gemini AI (Auto-Fix 404)" />
 
             <Switch
-                android:id="@+id/swTts"
+                android:id="@+id/swAlwaysOnMic"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:text="24/7 Hands-Free Mic (&quot;Hi Zevon&quot; / &quot;Hi Jarvis&quot;)"
+                android:textColor="@color/text_primary" />
+
+            <Switch
+                android:id="@+id/swHindiStt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Use Hindi STT (OFF = Hinglish en-IN, recommended)"
+                android:textColor="@color/text_primary" />
+
+            <Switch
+                android:id="@+id/swTts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
                 android:text="Voice Reply (TTS) Enabled"
                 android:textColor="@color/text_primary" />
 

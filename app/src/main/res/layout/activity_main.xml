@@ -135,6 +135,21 @@
             android:text="ONLINE · TAP ORB TO SPEAK"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnToggle247"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_status_amber"
+            android:paddingStart="16dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="6dp"
+            android:text="🎙 24/7 MIC: OFF · Tap to Enable (&quot;Hi Zevon&quot;)"
+            android:textColor="#FDE68A"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Quick Action Chips -->

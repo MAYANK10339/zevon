@@ -318,16 +318,28 @@ class PhoneTools(private val context: Context) {
         }
     }
 
-    fun youtubeSearch(query: String): ActionResult {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val ytIntent = Intent(Intent.ACTION_SEARCH).apply {
-            setPackage("com.google.android.youtube")
-            putExtra("query", query)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openInstagramReels(): ActionResult {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/reels/")).apply {
+            setPackage("com.instagram.android")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         return try {
-            context.startActivity(ytIntent)
-            ActionResult(true, "YouTube pe '$query' search kar diya.")
+            context.startActivity(intent)
+            ActionResult(true, "Instagram Reels khol raha hoon!")
+        } catch (_: Exception) {
+            openApp("Instagram")
+        }
+    }
+
+    fun youtubeSearch(query: String): ActionResult {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return try {
+            context.startActivity(viewIntent)
+            ActionResult(true, "YouTube pe '$query' search kar diya!")
         } catch (_: Exception) {
             val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

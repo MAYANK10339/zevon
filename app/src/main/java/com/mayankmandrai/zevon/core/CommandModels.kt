@@ -9,6 +9,8 @@ sealed class ZevonAction {
     data class InstagramMessage(val target: String, val message: String) : ZevonAction()
     data class InstagramCall(val target: String, val video: Boolean) : ZevonAction()
     data class InstagramUnsend(val target: String? = null) : ZevonAction()
+    data object OpenInstagramReels : ZevonAction()
+    data object OpenYouTubeShorts : ZevonAction()
     data class YouTubeSearch(val query: String) : ZevonAction()
     data class GoogleSearch(val query: String) : ZevonAction()
     data class MapsNavigate(val destination: String) : ZevonAction()

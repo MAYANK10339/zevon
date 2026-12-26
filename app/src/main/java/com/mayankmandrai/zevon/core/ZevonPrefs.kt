@@ -67,8 +67,12 @@ class ZevonPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("tts_enabled", value).apply()
 
     var voiceLang: String
-        get() = prefs.getString("voice_lang", "hi-IN") ?: "hi-IN"
+        get() = prefs.getString("voice_lang", "en-IN") ?: "en-IN"
         set(value) = prefs.edit().putString("voice_lang", value).apply()
+
+    var alwaysOnMic: Boolean
+        get() = prefs.getBoolean("always_on_mic", false)
+        set(value) = prefs.edit().putBoolean("always_on_mic", value).apply()
 
     var floatingOrbEnabled: Boolean
         get() = prefs.getBoolean("floating_orb_enabled", false)

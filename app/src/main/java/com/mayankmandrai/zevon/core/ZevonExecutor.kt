@@ -91,6 +91,18 @@ class ZevonExecutor(private val context: Context) {
                     ?: ActionResult(false, "Instagram unsend ke liye Accessibility ON karo.")
             }
 
+            is ZevonAction.OpenInstagramReels -> {
+                val res = tools.openInstagramReels()
+                acc?.scheduleOpenReelsTab()
+                res
+            }
+
+            is ZevonAction.OpenYouTubeShorts -> {
+                val res = tools.openApp("YouTube")
+                acc?.scheduleOpenShortsTab()
+                if (res.ok) ActionResult(true, "YouTube Shorts khol raha hoon!") else res
+            }
+
             is ZevonAction.YouTubeSearch -> tools.youtubeSearch(action.query)
             is ZevonAction.GoogleSearch -> tools.googleSearch(action.query)
             is ZevonAction.MapsNavigate -> tools.openMapsNavigation(action.destination)

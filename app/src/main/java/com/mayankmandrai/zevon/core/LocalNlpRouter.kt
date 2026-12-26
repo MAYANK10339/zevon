@@ -4,17 +4,61 @@ import com.mayankmandrai.zevon.ZevonApp
 import java.util.Locale
 
 /**
- * Unlocked natural Hinglish / Hindi / English command router (v1.1.0) for ZEVON.
+ * Unlocked natural Hinglish / Hindi (Devanagari + Roman) / English command router (v1.3.0).
  *
- * Accepts flexible speech-to-text spellings, missing trailing vowels ("open kar" / "khol" / "bhej"),
- * phonetic name mistakes ("zervon", "zevan", "jarvis"), and slang.
- * Anything not directly matched goes seamlessly to Gemini AI (with auto model discovery).
+ * Fixes:
+ * - Converts Devanagari Hindi STT output ("यूट्यूब ओपन करो", "राहुल को मैसेज भेजो") -> Hinglish
+ * - Messaging works WITHOUT saying "whatsapp" ("rahul ko message bhejo hi", "msg rahul hi")
+ * - Dedicated Instagram Reels & YouTube Shorts openers
+ * - Flexible YouTube search ("search on youtube X", "youtube pe X", "yt search X")
  */
 object LocalNlpRouter {
 
+    private val DEVANAGARI_MAP = listOf(
+        "व्हाट्सएप" to "whatsapp", "व्हाट्सऐप" to "whatsapp", "वाट्सएप" to "whatsapp",
+        "इंस्टाग्राम" to "instagram", "इंस्टा" to "insta",
+        "यूट्यूब" to "youtube", "यू ट्यूब" to "youtube",
+        "टेलीग्राम" to "telegram", "स्पॉटिफाई" to "spotify",
+        "गूगल" to "google", "क्रोम" to "chrome", "कैमरा" to "camera", "सेटिंग्स" to "settings", "सेटिंग" to "settings",
+        "रील्स" to "reels", "रील" to "reel", "शॉर्ट्स" to "shorts", "शॉर्ट" to "short",
+        "मैसेज" to "message", "मैसेज़" to "message", "मेसेज" to "message",
+        "वीडियो कॉल" to "video call", "वीडियो" to "video", "वॉइस कॉल" to "voice call", "कॉल" to "call", "डायल" to "dial",
+        "ओपन" to "open", "खोलो" to "kholo", "खोल दो" to "khol do", "खोल" to "khol",
+        "सर्च" to "search", "खोजो" to "search", "चलाओ" to "chalao", "चला" to "chala", "प्ले" to "play", "गाना" to "song",
+        "भेजो" to "bhejo", "भेज दो" to "bhej do", "भेज" to "bhej", "लिखो" to "likho",
+        "करो" to "karo", "कर दो" to "kardo", "कर" to "kar", "चालू" to "chalu", "बंद" to "band",
+        "हॉटस्पॉट" to "hotspot", "वाईफाई" to "wifi", "वाई-फाई" to "wifi", "ब्लूटूथ" to "bluetooth",
+        "मोबाइल डेटा" to "mobile data", "डेटा" to "data", "इंटरनेट" to "internet", "नेट" to "net",
+        "लोकेशन" to "location", "जीपीएस" to "gps", "डार्क मोड" to "dark mode", "फ्लाइट मोड" to "flight mode", "एयरप्लेन" to "airplane",
+        "टॉर्च" to "torch", "फ्लैशलाइट" to "flashlight", "लाइट" to "light",
+        "अलार्म" to "alarm", "टाइमर" to "timer", "बैटरी" to "battery", "स्क्रीनशॉट" to "screenshot",
+        "आवाज़" to "volume", "आवाज" to "volume", "वॉल्यूम" to "volume", "म्यूट" to "mute", "साइलेंट" to "silent",
+        "लाइक" to "like", "सब्सक्राइब" to "subscribe", "फॉलो" to "follow", "कमेंट" to "comment",
+        "स्क्रॉल" to "scroll", "नेक्स्ट" to "next", "अगली" to "next", "अगला" to "next", "पिछली" to "prev",
+        "नीचे" to "down", "ऊपर" to "up", "डिलीट" to "delete", "अनसेंड" to "unsend",
+        "ऑन" to "on", "ऑफ" to "off", "को" to "ko", "पर" to "pe", "पे" to "pe", "में" to "me", "का" to "ka", "की" to "ki", "के" to "ke",
+        "और" to "aur", "बजे" to "baje", "सुबह" to "subah", "रात" to "raat", "शाम" to "shaam",
+        "मिनट" to "minute", "सेकंड" to "second", "घंटे" to "hour",
+        "हाय" to "hi", "हेलो" to "hello", "हे" to "hey", "नमस्ते" to "namaste",
+        "ज़ेवॉन" to "zevon", "जेवॉन" to "zevon", "जेवन" to "zevon", "ज़रवॉन" to "zevon", "ज़ेवन" to "zevon",
+        "जार्विस" to "jarvis", "जर्विस" to "jarvis", "जारविस" to "jarvis",
+        "तुम कौन हो" to "tum kon ho", "कौन हो" to "kon ho", "क्या हाल है" to "kya haal hai", "कैसे हो" to "kaise ho",
+        "नोटिफिकेशन" to "notification", "रिप्लाई" to "reply", "जवाब" to "reply",
+        "पोको" to "poco", "रियलमी" to "realme", "रिंग" to "ring", "बजाओ" to "bajao", "बताओ" to "batao",
+        "होम" to "home", "बैक" to "back", "लॉक" to "lock", "भैया" to "bhaiya", "भाई" to "bhai", "दीदी" to "didi"
+    )
+
+    fun normalizeHindiScript(input: String): String {
+        var out = input
+        for ((hi, en) in DEVANAGARI_MAP) {
+            if (out.contains(hi)) out = out.replace(hi, " $en ")
+        }
+        return out.replace(Regex("\\s+"), " ").trim()
+    }
+
     private val WAKE_PREFIX = Regex(
         "^(?:(?:hey|hi|hello|hlo|ok|okay|oye|sun|suno|bro|bhai|yaar|boss|please|zara|ek\\s+kaam\\s+kar(?:o)?|jara)\\s+)*" +
-            "(?:(?:zevon|zervon|zevan|zavon|zivon|jivan|jevon|jebon|javon|jarvis|sayon|sevon)[,!\\s]*)*",
+            "(?:(?:zevon|zervon|zevan|zavon|zivon|jivan|jevon|jebon|javon|jarvis|jarves|jervis|sayon|sevon)[,!\\s]*)*",
         RegexOption.IGNORE_CASE
     )
 
@@ -28,18 +72,19 @@ object LocalNlpRouter {
     )
 
     fun parse(rawInput: String): ZevonAction {
-        val cleaned = rawInput.trim().replace(WAKE_PREFIX, "").trim()
-        val text = if (cleaned.isEmpty()) rawInput.trim() else cleaned
+        val normalized = normalizeHindiScript(rawInput.trim())
+        val cleaned = normalized.replace(WAKE_PREFIX, "").trim()
+        val text = if (cleaned.isEmpty()) normalized else cleaned
         val lower = text.lowercase(Locale.ROOT)
-            .replace(Regex("[?!.,]+$"), "")
+            .replace(Regex("[?!.,।]+$"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
 
-        if (lower.isEmpty() || lower in setOf("zevon", "zervon", "zevan", "hi", "hello", "hlo", "hey", "oye", "namaste", "ram ram", "salam")) {
+        if (lower.isEmpty() || lower in setOf("zevon", "zervon", "zevan", "jarvis", "hi", "hello", "hlo", "hey", "oye", "namaste", "ram ram", "salam")) {
             return ZevonAction.SpeakOnly("Haan Mayank! Bolo kya karna hai — main bilkul ready hoon.")
         }
 
-        // Friendly chit-chat offline responses (so simple greetings NEVER need internet or API)
+        // Friendly chit-chat offline responses
         if (lower.contains("kaise ho") || lower.contains("kese ho") || lower.contains("kya haal") ||
             lower.contains("how are you") || lower.contains("sab thik") || lower.contains("mast ho")
         ) {
@@ -55,7 +100,7 @@ object LocalNlpRouter {
             return ZevonAction.SpeakOnly("Always ready for you, Mayank!")
         }
 
-        // Identity & Owner credit (covers ALL Hindi/Hinglish spelling variants!)
+        // Identity & Owner credit
         if (lower.contains("tumhara naam") || lower.contains("tera naam") || lower.contains("apna naam") ||
             lower.contains("your name") || lower.contains("naam kya") ||
             lower.contains("kon ho") || lower.contains("kaun ho") || lower.contains("koun ho") ||
@@ -72,12 +117,11 @@ object LocalNlpRouter {
             )
         }
 
-        // Capabilities / Help
         if (lower.contains("kya kya kar") || lower.contains("kya kar sakte") || lower.contains("what can you do") ||
             lower == "help" || lower == "madad" || lower.contains("features")
         ) {
             return ZevonAction.SpeakOnly(
-                "Main calls, WhatsApp/IG messages & video calls, delete/unsend, Reels/Shorts scroll, Like/Subscribe/Comment, YouTube/Google search, alarm, torch, volume, notifications read/reply, Poco↔Realme sync aur Gemini AI chat — sab kar sakta hoon!"
+                "Main 24/7 hands-free wake word ('hi zevon' / 'hi jarvis'), calls, WhatsApp/IG messages & video calls, delete/unsend, Reels/Shorts, YouTube/Google search, hotspot/wifi/BT toggles, alarm, torch, notifications, Poco↔Realme sync aur Gemini AI chat — sab kar sakta hoon!"
             )
         }
 
@@ -86,7 +130,7 @@ object LocalNlpRouter {
             return ZevonAction.StopRing
         }
 
-        // Dual-Phone Sync commands (Realme C55 <-> Poco X6)
+        // Dual-Phone Sync commands
         val mentionsPeer = lower.contains("poco") || lower.contains("realme") ||
             lower.contains("dusre phone") || lower.contains("doosre phone") || lower.contains("other phone") ||
             lower.contains("second phone")
@@ -107,69 +151,35 @@ object LocalNlpRouter {
             }
         }
 
-        // Lock screen honest handling + Screen Wake / Lock
+        // Lock screen honest handling + Wake / Lock
         if (lower.contains("lock khol") || lower.contains("unlock") || lower.contains("password khol") || lower.contains("pin khol")) {
             return ZevonAction.SpeakOnly(
                 "Android security ki wajah se koi bhi app secure PIN/Pattern/Fingerprint lock bypass nahi kar sakta. Main screen jaga sakta hoon ya Extend Unlock (Smart Lock) settings khol sakta hoon."
             )
         }
-        if (lower.contains("smart lock") || lower.contains("extend unlock")) {
-            return ZevonAction.OpenSettings("smart_lock")
-        }
-        if (lower.contains("screen jaga") || lower.contains("wake screen") || lower.contains("screen on")) {
-            return ZevonAction.UiGlobal("wake")
-        }
-        if (lower.contains("lock kar") || lower.contains("screen lock") || lower.contains("phone lock") || lower.contains("screen band")) {
-            return ZevonAction.UiGlobal("lock_screen")
-        }
+        if (lower.contains("smart lock") || lower.contains("extend unlock")) return ZevonAction.OpenSettings("smart_lock")
+        if (lower.contains("screen jaga") || lower.contains("wake screen") || lower.contains("screen on")) return ZevonAction.UiGlobal("wake")
+        if (lower.contains("lock kar") || lower.contains("screen lock") || lower.contains("phone lock") || lower.contains("screen band")) return ZevonAction.UiGlobal("lock_screen")
 
         // Notifications read & reply
         if (lower.contains("notification") || lower.contains("last message") || lower.contains("kiska message") || lower.contains("message padh")) {
             return ZevonAction.ReadNotifications
         }
         Regex("^(?:reply|jawab)(?:\\s+karo|\\s+kar|\\s+do|\\s+bhejo|\\s+bhej)?\\s+(.+)", RegexOption.IGNORE_CASE)
-            .find(text)?.let {
-                return ZevonAction.ReplyNotification(it.groupValues[1].trim())
-            }
+            .find(text)?.let { return ZevonAction.ReplyNotification(it.groupValues[1].trim()) }
 
-        // WhatsApp commands
-        if (lower.contains("whatsapp") || lower.contains("whats app") || Regex("\\bwa\\b").containsMatchIn(lower)) {
-            val isVideo = lower.contains("video call") || lower.contains("video")
-            if (lower.contains("delete") || lower.contains("unsend") || lower.contains("hatao") || lower.contains("hata")) {
-                return ZevonAction.WhatsAppDeleteLast(forEveryone = !lower.contains("for me"))
-            }
-            if (lower.contains("call")) {
-                val target = stripNoise(lower, listOf("whatsapp", "whats", "app", "wa", "pe", "par", "me", "mein", "ko", "video", "voice", "audio", "call", "karo", "kar", "kardo", "lagao", "laga", "do", "de"))
-                if (target.isNotEmpty()) return ZevonAction.WhatsAppCall(target, isVideo)
-            }
-            val waMsgRegex = Regex("(?:whatsapp|whats\\s*app|wa)\\s+(?:pe|par|me|mein)?\\s*(.+?)\\s+ko\\s+(?:message|msg|text)?\\s*(?:bhejo|bhej|karo|kar|send|likho|likh)?\\s+(.+)", RegexOption.IGNORE_CASE)
-            waMsgRegex.find(text)?.let { m ->
-                val target = m.groupValues[1].trim()
-                val body = m.groupValues[2].trim().removePrefix("ki ").removePrefix("that ").trim()
-                if (target.isNotEmpty() && body.isNotEmpty()) {
-                    return ZevonAction.WhatsAppSend(target, body)
-                }
-            }
-            val waAltRegex = Regex("send\\s+(?:whatsapp|wa)\\s+(?:message\\s+)?to\\s+(.+?)\\s+(?:saying|text|:)\\s+(.+)", RegexOption.IGNORE_CASE)
-            waAltRegex.find(text)?.let { m ->
-                return ZevonAction.WhatsAppSend(m.groupValues[1].trim(), m.groupValues[2].trim())
-            }
-            if (hasAnyVerb(lower, OPEN_VERBS) || lower == "whatsapp" || lower == "wa") {
-                return ZevonAction.OpenApp("WhatsApp")
-            }
-        }
-
-        // Instagram commands
+        // Instagram commands (with direct Reels tab opener!)
         if (lower.contains("instagram") || lower.contains("insta") || lower.contains("reel")) {
-            if (lower.contains("reel") && (lower.contains("scroll") || lower.contains("next") || lower.contains("agli") || lower.contains("agla") || lower.contains("niche") || lower.contains("neeche") || lower.contains("aage"))) {
+            if (lower.contains("reel") && (lower.contains("scroll") || lower.contains("next") || lower.contains("agli") || lower.contains("agla") || lower.contains("down") || lower.contains("niche") || lower.contains("neeche") || lower.contains("aage"))) {
                 return ZevonAction.UiScroll("next_reel")
             }
             if (lower.contains("reel") && (lower.contains("pichli") || lower.contains("previous") || lower.contains("prev") || lower.contains("upar") || lower.contains("up"))) {
                 return ZevonAction.UiScroll("prev_reel")
             }
-            if (lower.contains("unsend") || lower.contains("delete")) {
-                return ZevonAction.InstagramUnsend()
+            if (lower.contains("reel") && (hasAnyVerb(lower, OPEN_VERBS) || lower == "reels" || lower == "reel" || lower == "insta reels" || lower == "instagram reels")) {
+                return ZevonAction.OpenInstagramReels
             }
+            if (lower.contains("unsend") || lower.contains("delete")) return ZevonAction.InstagramUnsend()
             if (lower.contains("video call") || (lower.contains("call") && !lower.contains("like"))) {
                 val target = stripNoise(lower, listOf("instagram", "insta", "pe", "par", "me", "mein", "ko", "video", "voice", "audio", "call", "karo", "kar", "lagao", "laga"))
                 if (target.isNotEmpty()) return ZevonAction.InstagramCall(target, lower.contains("video"))
@@ -183,26 +193,34 @@ object LocalNlpRouter {
             val commentMatch = Regex("comment\\s+(?:karo|kar|likho|likh|post)?\\s+(.+)", RegexOption.IGNORE_CASE).find(text)
             if (commentMatch != null) return ZevonAction.UiTypeAndSend(commentMatch.groupValues[1].trim(), true)
             if (lower.contains("comment")) return ZevonAction.UiTapAlias("comment")
-            if (hasAnyVerb(lower, OPEN_VERBS) || lower == "instagram" || lower == "insta") {
-                return ZevonAction.OpenApp("Instagram")
-            }
+            if (lower.contains("reel")) return ZevonAction.OpenInstagramReels
+            return ZevonAction.OpenApp("Instagram")
         }
 
-        // YouTube commands (super flexible: "youtube open kar", "yt khol", "youtube pe X search kar", "youtube chala aur X dikha")
-        if (lower.contains("youtube") || lower.contains("you tube") || Regex("\\byt\\b").containsMatchIn(lower)) {
-            if (lower.contains("shorts") && (lower.contains("scroll") || lower.contains("next") || lower.contains("agli"))) {
+        // YouTube commands (with Shorts opener + super flexible search!)
+        if (lower.contains("youtube") || lower.contains("you tube") || lower.contains("shorts") || Regex("\\byt\\b").containsMatchIn(lower)) {
+            if (lower.contains("short") && (lower.contains("scroll") || lower.contains("next") || lower.contains("agli"))) {
                 return ZevonAction.UiScroll("next_reel")
+            }
+            if (lower.contains("short") && (hasAnyVerb(lower, OPEN_VERBS) || lower == "shorts" || lower == "youtube shorts" || lower == "yt shorts")) {
+                return ZevonAction.OpenYouTubeShorts
             }
             if (lower.contains("subscribe")) return ZevonAction.UiTapAlias("subscribe")
             if (lower.contains("like")) return ZevonAction.UiTapAlias("like")
 
-            // Search query extraction even with "aur / pe / par / me / search kar / play kar / chalao / dikhao"
-            val ytSearch = Regex(
-                "(?:youtube|you\\s*tube|yt)\\s+(?:open\\s*kar(?:o)?\\s+aur\\s+|khol\\s+ke\\s+|pe|par|me|mein|on)?\\s*(.+?)\\s+(?:search|dhundo|dhund|chalao|chala|play|dekho|dikhao|dikha|lagao|laga)\\s*(?:karo|kar|do|de)?$",
+            // "search on youtube arijit singh" / "search arijit singh on youtube"
+            Regex("^(?:search|play|find)\\s+(?:on\\s+(?:youtube|yt)\\s+)?(.+?)(?:\\s+on\\s+(?:youtube|yt))?$", RegexOption.IGNORE_CASE)
+                .find(text)?.let { m ->
+                    val q = stripNoise(m.groupValues[1], listOf("youtube", "yt", "on", "pe", "me", "search", "karo", "kar", "open", "kholo"))
+                    if (q.isNotEmpty() && !isJustOpenWord(q)) return ZevonAction.YouTubeSearch(q)
+                }
+
+            val ytSearch1 = Regex(
+                "(?:youtube|you\\s*tube|yt)\\s+(?:open\\s*kar(?:o)?\\s+(?:aur\\s+)?|khol\\s*(?:ke)?\\s*|pe|par|me|mein|on|search|play)?\\s*(.+?)\\s+(?:search|dhundo|dhund|chalao|chala|play|dekho|dikhao|dikha|lagao|laga)\\s*(?:karo|kar|do|de)?$",
                 RegexOption.IGNORE_CASE
             ).find(text)
-            if (ytSearch != null) {
-                val q = stripNoise(ytSearch.groupValues[1], listOf("pe", "par", "me", "mein", "aur", "open", "kholo", "khol"))
+            if (ytSearch1 != null) {
+                val q = stripNoise(ytSearch1.groupValues[1], listOf("pe", "par", "me", "mein", "aur", "open", "kholo", "khol"))
                 if (q.isNotEmpty() && !isJustOpenWord(q)) return ZevonAction.YouTubeSearch(q)
             }
 
@@ -215,11 +233,53 @@ object LocalNlpRouter {
                 if (q.isNotEmpty() && !isJustOpenWord(q)) return ZevonAction.YouTubeSearch(q)
             }
 
-            // Plain open: "youtube open kar", "yt khol de", "youtube"
-            if (hasAnyVerb(lower, OPEN_VERBS) || lower == "youtube" || lower == "you tube" || lower == "yt") {
-                return ZevonAction.OpenApp("YouTube")
-            }
+            return ZevonAction.OpenApp("YouTube")
         }
+
+        // WhatsApp explicit commands
+        if (lower.contains("whatsapp") || lower.contains("whats app") || Regex("\\bwa\\b").containsMatchIn(lower)) {
+            val isVideo = lower.contains("video call") || lower.contains("video")
+            if (lower.contains("delete") || lower.contains("unsend") || lower.contains("hatao") || lower.contains("hata")) {
+                return ZevonAction.WhatsAppDeleteLast(forEveryone = !lower.contains("for me"))
+            }
+            if (lower.contains("call")) {
+                val target = stripNoise(lower, listOf("whatsapp", "whats", "app", "wa", "pe", "par", "me", "mein", "ko", "video", "voice", "audio", "call", "karo", "kar", "kardo", "lagao", "laga", "do", "de"))
+                if (target.isNotEmpty()) return ZevonAction.WhatsAppCall(target, isVideo)
+            }
+            val waMsgRegex = Regex("(?:whatsapp|whats\\s*app|wa)\\s+(?:pe|par|me|mein)?\\s*(.+?)\\s+ko\\s+(?:message|msg|text)?\\s*(?:bhejo|bhej|karo|kar|send|likho|likh)?\\s*(.+)", RegexOption.IGNORE_CASE)
+            waMsgRegex.find(text)?.let { m ->
+                val target = m.groupValues[1].trim()
+                val body = m.groupValues[2].trim().removePrefix("ki ").removePrefix("that ").trim()
+                if (target.isNotEmpty() && body.isNotEmpty()) return ZevonAction.WhatsAppSend(target, body)
+            }
+            val waAltRegex = Regex("send\\s+(?:whatsapp|wa)\\s+(?:message\\s+)?to\\s+(.+?)\\s+(?:saying|text|:)\\s+(.+)", RegexOption.IGNORE_CASE)
+            waAltRegex.find(text)?.let { m ->
+                return ZevonAction.WhatsAppSend(m.groupValues[1].trim(), m.groupValues[2].trim())
+            }
+            return ZevonAction.OpenApp("WhatsApp")
+        }
+
+        // Direct Messaging WITHOUT saying "whatsapp" ("rahul ko message bhejo hello", "msg rahul hi", "send message to rahul hello")
+        Regex("^(.+?)\\s+ko\\s+(?:message|msg|text)\\s*(?:bhejo|bhej|karo|kar|send|likho|likh)?\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val target = m.groupValues[1].trim()
+                val body = m.groupValues[2].trim().removePrefix("ki ").trim()
+                if (target.isNotEmpty() && body.isNotEmpty() && !target.contains("insta", true)) {
+                    return ZevonAction.WhatsAppSend(target, body)
+                }
+            }
+        Regex("^(?:message|msg|text|whatsapp)\\s+(?:to\\s+)?(\\S+(?:\\s+bhaiya|\\s+bhai|\\s+didi|\\s+ji)?)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                val target = m.groupValues[1].trim()
+                val body = m.groupValues[2].trim()
+                if (target.lowercase() !in setOf("padho", "padh", "open", "kholo", "khol", "delete", "unsend", "me", "pe")) {
+                    return ZevonAction.WhatsAppSend(target, body)
+                }
+            }
+        Regex("^send\\s+(?:a\\s+)?(?:message|msg|text)\\s+to\\s+(.+?)\\s+(?:saying|that|:)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(text)?.let { m ->
+                return ZevonAction.WhatsAppSend(m.groupValues[1].trim(), m.groupValues[2].trim())
+            }
 
         // Google Search
         if (lower.contains("google pe") || lower.contains("google par") || lower.contains("google search") || lower.startsWith("search ")) {
@@ -260,17 +320,17 @@ object LocalNlpRouter {
             return ZevonAction.Call(callMatch2.groupValues[1].trim(), dialOnly = lower.startsWith("dial"))
         }
 
-        // Active screen UI controls (flexible endings!)
+        // Active screen UI controls
         if (lower.contains("next reel") || lower.contains("next short") || lower.contains("agli reel") || lower.contains("reel scroll") || lower.contains("scroll reel")) {
             return ZevonAction.UiScroll("next_reel")
         }
         if (lower.contains("prev reel") || lower.contains("previous reel") || lower.contains("pichli reel")) {
             return ZevonAction.UiScroll("prev_reel")
         }
-        if (lower.contains("scroll down") || lower.contains("niche scroll") || lower.contains("neeche scroll") || lower == "niche jao" || lower == "niche") {
+        if (lower.contains("scroll down") || lower.contains("niche scroll") || lower.contains("neeche scroll") || lower == "niche jao" || lower == "niche" || lower == "down") {
             return ZevonAction.UiScroll("down")
         }
-        if (lower.contains("scroll up") || lower.contains("upar scroll") || lower == "upar jao" || lower == "upar") {
+        if (lower.contains("scroll up") || lower.contains("upar scroll") || lower == "upar jao" || lower == "upar" || lower == "up") {
             return ZevonAction.UiScroll("up")
         }
         if (lower.contains("swipe left")) return ZevonAction.UiScroll("left")
@@ -297,7 +357,7 @@ object LocalNlpRouter {
             return ZevonAction.UiTapText(it.groupValues[1].trim())
         }
 
-        // Torch / Flashlight
+        // Torch
         if (lower.contains("torch") || lower.contains("flashlight") || lower.contains("flash light")) {
             val off = lower.contains("off") || lower.contains("band") || lower.contains("bujha")
             return ZevonAction.Torch(!off)
@@ -316,7 +376,6 @@ object LocalNlpRouter {
             }
         }
 
-        // Brightness
         if (lower.contains("brightness")) {
             return when {
                 lower.contains("kam") || lower.contains("down") -> ZevonAction.Brightness("down")
@@ -325,7 +384,7 @@ object LocalNlpRouter {
             }
         }
 
-        // Voice Add Contact: "contact add kar Rahul Bhaiya 9876543210"
+        // Voice Add Contact
         Regex("^(?:save|add)\\s+contact\\s+(.+?)\\s+(\\+?\\d{6,15})$", RegexOption.IGNORE_CASE).find(text)?.let {
             return ZevonAction.AddContact(it.groupValues[1].trim(), it.groupValues[2].trim())
         }
@@ -339,45 +398,34 @@ object LocalNlpRouter {
             if (dest.isNotEmpty() && !isJustOpenWord(dest)) return ZevonAction.MapsNavigate(dest)
         }
 
-        // Play Music / Song
-        Regex("^(?:play\\s+song|play|gaana\\s+chala(?:o)?|song\\s+chala(?:o)?)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let {
+        // Play Music
+        Regex("^(?:play\\s+song|play|song\\s+chala(?:o)?)\\s+(.+)$", RegexOption.IGNORE_CASE).find(text)?.let {
             val q = it.groupValues[1].trim()
             if (q.isNotEmpty()) return ZevonAction.PlayMusic(q)
         }
 
-        // System Settings & Quick-Settings Toggles (Hotspot, Wi-Fi, BT, Data, Location, Airplane, Dark Mode, DND, Auto-Rotate, Battery Saver, Sync)
+        // Quick-Settings ON/OFF Toggles
         val turnOn: Boolean? = when {
             lower.contains(" off") || lower.contains("band") || lower.contains("disable") || lower.contains("hatao") -> false
             lower.contains(" on") || lower.contains("chalu") || lower.contains("enable") || lower.contains("start") || lower.contains("laga") -> true
             else -> null
         }
         when {
-            lower.contains("hotspot") || lower.contains("hot spot") || lower.contains("tether") ->
-                return ZevonAction.QuickToggle("hotspot", turnOn)
-            lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("wlan") ->
-                return ZevonAction.QuickToggle("wifi", turnOn)
-            lower.contains("bluetooth") || lower.contains("bt ") ->
-                return ZevonAction.QuickToggle("bluetooth", turnOn)
+            lower.contains("hotspot") || lower.contains("hot spot") || lower.contains("tether") -> return ZevonAction.QuickToggle("hotspot", turnOn)
+            lower.contains("wifi") || lower.contains("wi-fi") || lower.contains("wlan") -> return ZevonAction.QuickToggle("wifi", turnOn)
+            lower.contains("bluetooth") || lower.contains("bt ") -> return ZevonAction.QuickToggle("bluetooth", turnOn)
             lower.contains("mobile data") || lower.contains("internet on") || lower.contains("internet off") ||
                 lower.contains("data on") || lower.contains("data off") || lower.contains("data band") || lower.contains("data chalu") ||
                 lower.contains("net on") || lower.contains("net off") || lower.contains("net band") || lower.contains("net chalu") ->
                 return ZevonAction.QuickToggle("data", turnOn)
-            lower.contains("location") || lower.contains("gps") ->
-                return ZevonAction.QuickToggle("location", turnOn)
-            lower.contains("airplane") || lower.contains("aeroplane") || lower.contains("flight mode") ->
-                return ZevonAction.QuickToggle("airplane", turnOn)
-            lower.contains("auto rotate") || lower.contains("auto-rotate") || lower.contains("rotation") ->
-                return ZevonAction.QuickToggle("autorotate", turnOn)
-            lower.contains("dark mode") || lower.contains("dark theme") ->
-                return ZevonAction.QuickToggle("darkmode", turnOn)
-            lower.contains("dnd") || lower.contains("do not disturb") ->
-                return ZevonAction.QuickToggle("dnd", turnOn)
-            lower.contains("battery saver") || lower.contains("power saving") ->
-                return ZevonAction.QuickToggle("battery", turnOn)
-            lower.contains("auto sync") ->
-                return ZevonAction.QuickToggle("sync", turnOn)
-            lower.contains("accessibility setting") ->
-                return ZevonAction.OpenSettings("accessibility")
+            lower.contains("location") || lower.contains("gps") -> return ZevonAction.QuickToggle("location", turnOn)
+            lower.contains("airplane") || lower.contains("aeroplane") || lower.contains("flight mode") -> return ZevonAction.QuickToggle("airplane", turnOn)
+            lower.contains("auto rotate") || lower.contains("auto-rotate") || lower.contains("rotation") -> return ZevonAction.QuickToggle("autorotate", turnOn)
+            lower.contains("dark mode") || lower.contains("dark theme") -> return ZevonAction.QuickToggle("darkmode", turnOn)
+            lower.contains("dnd") || lower.contains("do not disturb") -> return ZevonAction.QuickToggle("dnd", turnOn)
+            lower.contains("battery saver") || lower.contains("power saving") -> return ZevonAction.QuickToggle("battery", turnOn)
+            lower.contains("auto sync") -> return ZevonAction.QuickToggle("sync", turnOn)
+            lower.contains("accessibility setting") -> return ZevonAction.OpenSettings("accessibility")
         }
 
         // Global Navigation
@@ -392,20 +440,20 @@ object LocalNlpRouter {
         if (lower.contains("battery") || lower.contains("charge kitna")) return ZevonAction.BatteryStatus
         if (lower.contains("time") || lower.contains("kitne baje") || lower.contains("date") || lower.contains("aaj ki tarikh")) return ZevonAction.TimeAndDate
 
-        // Open ANY app flexibly ("chrome open kar", "mera spotify khol de", "open camera", "maps chalu kar")
+        // Open ANY app flexibly
         extractOpenAppName(lower)?.let { app ->
             if (app.length in 2..30) return ZevonAction.OpenApp(app)
         }
 
-        // Everything else goes UNLOCKED to Gemini AI!
-        return ZevonAction.NeedsAi(text)
+        // Everything else goes UNLOCKED to Gemini AI
+        return ZevonAction.NeedsAi(normalized)
     }
 
     private fun hasAnyVerb(lower: String, verbs: List<String>): Boolean =
         verbs.any { lower.contains(it) }
 
     private fun isJustOpenWord(q: String): Boolean =
-        q.lowercase(Locale.ROOT) in setOf("open", "kar", "karo", "khol", "kholo", "de", "do", "chalu", "start")
+        q.lowercase(Locale.ROOT) in setOf("open", "kar", "karo", "khol", "kholo", "de", "do", "chalu", "start", "search", "play")
 
     private fun extractOpenAppName(lower: String): String? {
         for (verb in OPEN_VERBS) {
@@ -413,7 +461,6 @@ object LocalNlpRouter {
                 val app = lower.removeSuffix(" $verb")
                     .replace(Regex("^(mera|meri|mere|app|jara|zara|bhai)\\s+"), "")
                     .trim()
-                if (app.isNotEmpty() && !app.contains(" ")) return app
                 if (app.isNotEmpty() && app.split(" ").size <= 2) return app
             }
             if (lower.startsWith("$verb ")) {
@@ -429,9 +476,7 @@ object LocalNlpRouter {
 
     private fun stripNoise(input: String, noise: List<String>): String {
         var cleaned = input.lowercase(Locale.ROOT)
-        noise.forEach { word ->
-            cleaned = cleaned.replace(Regex("\\b$word\\b"), " ")
-        }
+        noise.forEach { word -> cleaned = cleaned.replace(Regex("\\b$word\\b"), " ") }
         return cleaned.replace(Regex("\\s+"), " ").trim()
     }
 
@@ -442,9 +487,7 @@ object LocalNlpRouter {
         val suffix = m.groupValues[3]
         if (suffix == "pm" && hour < 12) hour += 12
         if (suffix == "am" && hour == 12) hour = 0
-        if ((lower.contains("raat") || lower.contains("shaam") || lower.contains("dopahar")) && hour in 1..11) {
-            hour += 12
-        }
+        if ((lower.contains("raat") || lower.contains("shaam") || lower.contains("dopahar")) && hour in 1..11) hour += 12
         if (hour !in 0..23 || minute !in 0..59) return null
         return hour to minute
     }
